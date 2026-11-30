@@ -9,3 +9,5 @@ jobs:
         with:
           node-version: 20
       - run: node tests/analytics.test.js
+      - run: node tools/build-apps-script.js && git diff --exit-code apps-script/Code.gs
+      - run: node tests/apps-script.test.js

@@ -13,6 +13,14 @@ A personal, offline logbook for **Plastic, Reconstructive & Burns Surgery and Wo
 - **Records:** search, sort, edit and delete. Export any filtered view to CSV.
 - **Import / export:** full JSON backup, CSV/Excel export, and bulk CSV import from existing spreadsheets.
 
+## Two ways to use it
+- **Google Workspace (recommended for daily use):** a master Google Sheet in your institutional Drive.
+  - Enter cases from a phone form.
+  - Live summaries update as you go.
+  - One-click A4 reports for Jan–Jun, Jul–Dec and the full year, with optional automatic generation.
+  - See [docs/GOOGLE-SHEETS.md](docs/GOOGLE-SHEETS.md).
+- **Offline web app (this folder's `index.html`):** the same data model and reports, running entirely in one browser. Useful as an offline backup or a viewer.
+
 ## Privacy first
 This repository is public, so it contains **code only**. Your records stay in your own browser (IndexedDB) and are never uploaded anywhere. Entries can hold patient name, NRIC and HRN for verification by credentialing authorities, so backups and exports are confidential medical data. Read [docs/PRIVACY.md](docs/PRIVACY.md) before your first entry.
 

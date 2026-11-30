@@ -264,13 +264,17 @@
   function yearReport(all, year, opts) {
     opts = opts || {};
     year = String(year);
-    var list = all.filter(function (e) { return e.date && e.date.slice(0, 4) === year; })
+    // Optional period: opts.months = [0..5] (Jan–Jun) or [6..11] (Jul–Dec); labels for text
+    var months = opts.months || [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    var label = opts.label || year, prevLabel = opts.prevLabel || String(Number(year) - 1);
+    function inMonths(e) { return months.indexOf(Number(e.date.slice(5, 7)) - 1) !== -1; }
+    var list = all.filter(function (e) { return e.date && e.date.slice(0, 4) === year && inMonths(e); })
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt < b.createdAt ? -1 : 1); });
-    var prevList = all.filter(function (e) { return e.date && e.date.slice(0, 4) === String(Number(year) - 1); });
+    var prevList = all.filter(function (e) { return e.date && e.date.slice(0, 4) === String(Number(year) - 1) && inMonths(e); });
     var o = overview(list), n = list.length;
 
-    var monthly = MONTHS.map(function (m, i) {
-      var mm = year + '-' + pad2(i + 1), row = { month: m, total: 0 };
+    var monthly = months.map(function (i) {
+      var m = MONTHS[i], mm = year + '-' + pad2(i + 1), row = { month: m, total: 0 };
       ROLE_GROUPS.forEach(function (g) { row[g] = 0; });
       list.forEach(function (e) { if (e.date.slice(0, 7) === mm) { row.total++; row[T.roleGroup(e.role)] = (row[T.roleGroup(e.role)] || 0) + 1; } });
       return row;
@@ -317,7 +321,7 @@
       var pd = {}; prevList.forEach(function (e) { var k = T.domainName(e.domain); pd[k] = (pd[k] || 0) + 1; });
       var cd = {}; list.forEach(function (e) { var k = T.domainName(e.domain); cd[k] = (cd[k] || 0) + 1; });
       var keys = Object.keys(pd).concat(Object.keys(cd).filter(function (k) { return !pd[k]; }));
-      prev = { year: String(Number(year) - 1), total: prevList.length,
+      prev = { year: prevLabel, total: prevList.length,
         domains: keys.map(function (k) { return { key: k, prev: pd[k] || 0, cur: cd[k] || 0 }; }).sort(function (a, b) { return b.cur - a.cur || b.prev - a.prev; }) };
     }
 
@@ -326,7 +330,7 @@
     if (n) {
       var active = monthly.filter(function (m) { return m.total; });
       var busiest = monthly.slice().sort(function (a, b) { return b.total - a.total; })[0];
-      text.push(n + ' procedures were logged in ' + year + ' (' + o.first + ' to ' + o.last + '), across ' + o.domains + ' of ' + T.DOMAINS.length + ' domains and ' + active.length + ' active months.');
+      text.push(n + ' procedures were logged in ' + label + ' (' + o.first + ' to ' + o.last + '), across ' + o.domains + ' of ' + T.DOMAINS.length + ' domains and ' + active.length + ' active month' + (active.length === 1 ? '' : 's') + '.');
       text.push('Role: performed ' + o.performed + ' (' + pctStr(o.performed, n) + '), supervised trainee ' + o.supervised + ' (' + pctStr(o.supervised, n) + '), assisted ' + o.assisted + ' (' + pctStr(o.assisted, n) + ')' + (o.observed ? ', observed ' + o.observed : '') + '.');
       if (domains.rows.length) {
         var d1 = domains.rows[0];
@@ -341,7 +345,7 @@
       if (prev) text.push('Compared with ' + prev.year + ' (' + prev.total + ' cases): ' + (n - prev.total >= 0 ? '+' : '') + (n - prev.total) + ' cases (' + (prev.total ? ((n - prev.total) / prev.total * 100).toFixed(0) + '%' : '—') + ').');
     }
 
-    return { year: year, entries: list, overview: o, monthly: monthly, domains: domains, complexity: complexity, urgency: urgency,
+    return { year: year, label: label, months: months, entries: list, overview: o, monthly: monthly, domains: domains, complexity: complexity, urgency: urgency,
       anaesthesia: anaesthesia, sex: sex, ageBands: ageBands, ageMedian: median(ages), top: top, complications: comp,
       completeness: completeness, previous: prev, narrative: text };
   }
