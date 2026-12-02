@@ -6,8 +6,32 @@
   'use strict';
   var T = (root.SLB && root.SLB.taxonomy) || (typeof require !== 'undefined' ? require('./taxonomy.js') : null);
 
-  var PERFORMED = { P: 1, PS: 1 };
-  var SUPERVISED = { ST: 1, SU: 1 };
+  var PERFORMED = { P: 1 };
+  var SUPERVISED = { S: 1 };
+  var ROLE_CODES = ['P', 'S', 'A', 'O'];
+
+  // A case may list several domains (codes joined by ';'). For per-domain tables the case is counted
+  // once in each of its domains; totals of such tables can therefore exceed the number of cases.
+  function domainsOf(e) { var d = T.domainList(e.domain); return d.length ? d : ['OTHER']; }
+  function explode(list) {
+    var out = [];
+    list.forEach(function (e) {
+      var ds = domainsOf(e);
+      if (ds.length === 1 && e.domain === ds[0]) { out.push(e); return; }
+      ds.forEach(function (d) { var c = Object.assign({}, e); c.domain = d; out.push(c); });
+    });
+    return out;
+  }
+  function ageYrs(v) {
+    var IO = (root.SLB && root.SLB.io) || (typeof require !== 'undefined' ? require('./io.js') : null);
+    return IO.ageYears(v);
+  }
+  function fmtAge(y) {
+    if (y === null || y === undefined) return '—';
+    if (y < 1 / 12) return Math.round(y * 365.25) + ' days';
+    if (y < 1) return Math.round(y * 12) + ' months';
+    return (Math.round(y * 10) / 10) + ' years';
+  }
   var MAJOR_COMPLICATION = { 'CD-IIIa': 1, 'CD-IIIb': 1, 'CD-IVa': 1, 'CD-IVb': 1, 'CD-V': 1 };
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -38,8 +62,7 @@
       if (f.from && e.date < f.from) return false;
       if (f.to && e.date > f.to) return false;
       if (f.facility && e.facility !== f.facility) return false;
-      if (f.domain && e.domain !== f.domain) return false;
-      if (f.approach && e.approach !== f.approach) return false;
+      if (f.domain && T.domainList(e.domain).indexOf(f.domain) === -1) return false;
       if (f.urgency && e.urgency !== f.urgency) return false;
       if (f.role) {
         if (f.role.indexOf('group:') === 0) { if (T.roleGroup(e.role) !== f.role.slice(6)) return false; }
@@ -118,6 +141,7 @@
     windowMonths = windowMonths || 12;
     var endYm = ym(refDate), startCur = addMonths(endYm, -windowMonths + 1), startPrev = addMonths(endYm, -2 * windowMonths + 1);
     var months = monthsBetween(startPrev, endYm);
+    entries = explode(entries);
     var byDomain = {};
     entries.forEach(function (e) {
       var k = ym(e.date); if (k < startPrev || k > endYm) return;
@@ -141,6 +165,7 @@
 
   function complicationSummary(entries) {
     var groups = {};
+    entries = explode(entries);
     entries.forEach(function (e) {
       var d = e.domain || 'OTHER'; groups[d] = groups[d] || { n: 0, known: 0, any: 0, major: 0 };
       var g = groups[d]; g.n++;
@@ -163,11 +188,11 @@
    */
   function privilegingSummary(entries, opts) {
     opts = opts || {};
-    var list = applyFilter(entries, { from: opts.from, to: opts.to });
+    var list = explode(applyFilter(entries, { from: opts.from, to: opts.to }));
     var dom = {};
     list.forEach(function (e) {
       var d = e.domain || 'OTHER', p = (e.procedure || '(unspecified)').trim();
-      dom[d] = dom[d] || {}; var r = dom[d][p] = dom[d][p] || { procedure: p, P: 0, PS: 0, ST: 0, SU: 0, A: 0, O: 0, total: 0, last: '', complications: 0, known: 0 };
+      dom[d] = dom[d] || {}; var r = dom[d][p] = dom[d][p] || { procedure: p, P: 0, S: 0, A: 0, O: 0, total: 0, last: '', complications: 0, known: 0 };
       if (r[e.role] !== undefined) r[e.role]++;
       r.total++;
       if (e.date > r.last) r.last = e.date;
@@ -176,13 +201,13 @@
     return Object.keys(dom).map(function (d) {
       var procs = Object.keys(dom[d]).map(function (k) {
         var r = dom[d][k];
-        r.performed = r.P + r.PS; r.supervised = r.ST + r.SU;
+        r.performed = r.P; r.supervised = r.S;
         return r;
       }).sort(function (a, b) { return b.total - a.total; });
       var tot = procs.reduce(function (acc, r) {
-        acc.P += r.P; acc.PS += r.PS; acc.ST += r.ST; acc.SU += r.SU; acc.A += r.A; acc.O += r.O; acc.total += r.total; return acc;
-      }, { P: 0, PS: 0, ST: 0, SU: 0, A: 0, O: 0, total: 0 });
-      tot.performed = tot.P + tot.PS; tot.supervised = tot.ST + tot.SU;
+        acc.P += r.P; acc.S += r.S; acc.A += r.A; acc.O += r.O; acc.total += r.total; return acc;
+      }, { P: 0, S: 0, A: 0, O: 0, total: 0 });
+      tot.performed = tot.P; tot.supervised = tot.S;
       return { domain: d, name: T.domainName(d), procedures: procs, totals: tot };
     }).sort(function (a, b) { return b.totals.total - a.totals.total; });
   }
@@ -201,7 +226,7 @@
       total: entries.length,
       first: dates[0] || null, last: dates[dates.length - 1] || null,
       performed: g('Performed'), supervised: g('Supervised'), assisted: g('Assisted'), observed: g('Observed'),
-      domains: countBy(entries, function (e) { return e.domain; }).length,
+      domains: countBy(explode(entries), function (e) { return e.domain; }).length,
       facilities: countBy(entries, function (e) { return e.facility; }).filter(function (x) { return x.key !== '(blank)'; }).length,
       emergency: entries.filter(function (e) { return e.urgency === 'Emergency'; }).length,
       majorPlus: entries.filter(function (e) { return Number(e.complexity) >= 3; }).length,
@@ -224,12 +249,11 @@
       var t = d.totals;
       lines.push('  • ' + d.name + ': ' + t.performed + ' / ' + t.supervised + ' / ' + t.A + ' / ' + t.total);
       d.procedures.slice(0, opts.topPerDomain || 5).forEach(function (p) {
-        lines.push('      – ' + p.procedure + ': ' + p.total + ' (P ' + p.P + ', PS ' + p.PS + ', S ' + p.supervised + ', A ' + p.A + ')');
+        lines.push('      – ' + p.procedure + ': ' + p.total + ' (P ' + p.P + ', S ' + p.S + ', A ' + p.A + (p.O ? ', O ' + p.O : '') + ')');
       });
     });
-    var ap = countBy(list, function (e) { return T.approachLabel(e.approach); });
     lines.push('');
-    lines.push('By approach: ' + ap.map(function (x) { return x.key + ' ' + x.count; }).join('; '));
+    lines.push('A case listed under several domains is counted in each of them.');
     lines.push('');
     lines.push('Source: personal electronic surgical log book; counts are self-reported and should be verified against hospital operating records where required.');
     return lines.join('\n');
@@ -280,14 +304,14 @@
       return row;
     });
 
-    var domains = crossTab(list, function (e) { return T.domainName(e.domain); }, function (e) { return T.roleGroup(e.role); }, ROLE_GROUPS);
+    var domains = crossTab(explode(list), function (e) { return T.domainName(e.domain); }, function (e) { return T.roleGroup(e.role); }, ROLE_GROUPS);
     // keep all four role columns even when a group is absent
     domains.cols.length !== ROLE_GROUPS.length && (function () {
       var rows = domains.rows.map(function (r) {
         var cells = ROLE_GROUPS.map(function (g) { var i = domains.cols.indexOf(g); return i === -1 ? 0 : r.cells[i]; });
         return { key: r.key, cells: cells, total: r.total };
       });
-      domains = { cols: ROLE_GROUPS.slice(), rows: rows, colTotals: ROLE_GROUPS.map(function (_, i) { return rows.reduce(function (s, r) { return s + r.cells[i]; }, 0); }), grand: n };
+      domains = { cols: ROLE_GROUPS.slice(), rows: rows, colTotals: ROLE_GROUPS.map(function (_, i) { return rows.reduce(function (s, r) { return s + r.cells[i]; }, 0); }), grand: rows.reduce(function (s, r) { return s + r.total; }, 0) };
     })();
 
     var complexity = T.COMPLEXITY.map(function (c) { return { key: c.label, count: list.filter(function (e) { return Number(e.complexity) === c.code; }).length }; });
@@ -297,9 +321,9 @@
     var urgency = countBy(list, function (e) { return e.urgency || 'Not recorded'; });
     var anaesthesia = countBy(list, function (e) { return e.anaesthesia || 'Not recorded'; });
     var sex = countBy(list, function (e) { return e.sex === 'M' ? 'Male' : e.sex === 'F' ? 'Female' : 'Not recorded'; });
-    var ages = list.map(function (e) { return e.age === '' ? NaN : Number(e.age); }).filter(function (a) { return !isNaN(a); }).sort(function (a, b) { return a - b; });
-    var ageBands = [['< 1', 0, 0], ['1–12', 1, 12], ['13–17', 13, 17], ['18–39', 18, 39], ['40–59', 40, 59], ['60+', 60, 200]].map(function (b) {
-      return { key: b[0], count: ages.filter(function (a) { return a >= b[1] && a <= b[2]; }).length };
+    var ages = list.map(function (e) { var a = ageYrs(e.age); return a === null ? NaN : a; }).filter(function (a) { return !isNaN(a); }).sort(function (a, b) { return a - b; });
+    var ageBands = [['< 1', 0, 1], ['1–12', 1, 13], ['13–17', 13, 18], ['18–39', 18, 40], ['40–59', 40, 60], ['60+', 60, 1000]].map(function (b) {
+      return { key: b[0], count: ages.filter(function (a) { return a >= b[1] && a < b[2]; }).length };
     });
     var top = countBy(list, function (e) { return e.procedure; }).slice(0, 10);
 
@@ -318,8 +342,8 @@
 
     var prev = null;
     if (prevList.length) {
-      var pd = {}; prevList.forEach(function (e) { var k = T.domainName(e.domain); pd[k] = (pd[k] || 0) + 1; });
-      var cd = {}; list.forEach(function (e) { var k = T.domainName(e.domain); cd[k] = (cd[k] || 0) + 1; });
+      var pd = {}; explode(prevList).forEach(function (e) { var k = T.domainName(e.domain); pd[k] = (pd[k] || 0) + 1; });
+      var cd = {}; explode(list).forEach(function (e) { var k = T.domainName(e.domain); cd[k] = (cd[k] || 0) + 1; });
       var keys = Object.keys(pd).concat(Object.keys(cd).filter(function (k) { return !pd[k]; }));
       prev = { year: prevLabel, total: prevList.length,
         domains: keys.map(function (k) { return { key: k, prev: pd[k] || 0, cur: cd[k] || 0 }; }).sort(function (a, b) { return b.cur - a.cur || b.prev - a.prev; }) };
@@ -337,7 +361,7 @@
         text.push('Largest domain: ' + d1.key + ' with ' + d1.total + ' cases (' + pctStr(d1.total, n) + ')' + (domains.rows[1] ? ', followed by ' + domains.rows[1].key + ' (' + domains.rows[1].total + ')' : '') + '.');
       }
       text.push('Busiest month: ' + busiest.month + ' ' + year + ' (' + busiest.total + ' cases); mean ' + (n / Math.max(1, active.length)).toFixed(1) + ' cases per active month.');
-      text.push('Major or complex-major cases: ' + o.majorPlus + ' (' + pctStr(o.majorPlus, n) + ').' + (ages.length ? ' Patient age ' + ages[0] + '–' + ages[ages.length - 1] + ' years (median ' + median(ages) + ').' : ''));
+      text.push('Major or complex-major cases: ' + o.majorPlus + ' (' + pctStr(o.majorPlus, n) + ').' + (ages.length ? ' Patient age ' + fmtAge(ages[0]) + ' to ' + fmtAge(ages[ages.length - 1]) + ' (median ' + fmtAge(median(ages)) + ').' : ''));
       if (comp.known) text.push('Complication grade recorded for ' + comp.known + ' of ' + n + ' cases; Clavien–Dindo III or higher in ' + comp.major + ' (' + pctStr(comp.major, comp.known) + ', 95% CI ' + (comp.majorRate.lo * 100).toFixed(1) + '–' + (comp.majorRate.hi * 100).toFixed(1) + '%).');
       else text.push('No complication grades are recorded for this year, so no complication rate can be stated.');
       var urgNR = list.filter(function (e) { return !e.urgency; }).length;
@@ -346,7 +370,8 @@
     }
 
     return { year: year, label: label, months: months, entries: list, overview: o, monthly: monthly, domains: domains, complexity: complexity, urgency: urgency,
-      anaesthesia: anaesthesia, sex: sex, ageBands: ageBands, ageMedian: median(ages), top: top, complications: comp,
+      anaesthesia: anaesthesia, sex: sex, ageBands: ageBands, ageMedian: median(ages), ageMedianText: fmtAge(median(ages)),
+      multiDomain: list.filter(function (e) { return T.domainList(e.domain).length > 1; }).length, top: top, complications: comp,
       completeness: completeness, previous: prev, narrative: text };
   }
 
@@ -354,7 +379,7 @@
     applyFilter: applyFilter, countBy: countBy, series: series, crossTab: crossTab, slope: slope, wilson: wilson,
     domainTrends: domainTrends, complicationSummary: complicationSummary, privilegingSummary: privilegingSummary,
     overview: overview, cvSummary: cvSummary, median: median, monthsBetween: monthsBetween, addMonths: addMonths,
-    shiftDate: shiftDate, isoDate: isoDate, remarkText: remarkText, yearsIn: yearsIn, yearReport: yearReport, MONTHS: MONTHS, PERFORMED: PERFORMED, SUPERVISED: SUPERVISED, MAJOR_COMPLICATION: MAJOR_COMPLICATION
+    shiftDate: shiftDate, isoDate: isoDate, remarkText: remarkText, yearsIn: yearsIn, yearReport: yearReport, MONTHS: MONTHS, PERFORMED: PERFORMED, SUPERVISED: SUPERVISED, ROLE_CODES: ROLE_CODES, explode: explode, domainsOf: domainsOf, fmtAge: fmtAge, MAJOR_COMPLICATION: MAJOR_COMPLICATION
   };
   root.SLB = root.SLB || {};
   root.SLB.analytics = api;

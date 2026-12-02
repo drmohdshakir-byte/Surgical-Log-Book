@@ -2,30 +2,28 @@
 
 One row = one procedure episode in which you took part. CSV import and export use these column names, in this order. **Bold** fields are required.
 
-The first 14 columns are the **core register**, shown in this order on the entry form and in the yearly report: Date, Name, NRIC/ID, Age, Sex, Diagnosis, Procedure, Domain, Registry, Complexity, Role, Urgency, Anaesthesia, Remark. Every other field is optional and sits under "More details".
+The first 14 columns are the **core register**, shown in this order on the entry form, phone form and reports: Date of operation, Name, NRIC/ID, HRN/MRN, Age, Sex, Diagnosis, Procedure, Domain, Complexity, Role, Urgency, Anaesthesia, Remark. Every other field is optional.
 
 | Field | Type / allowed values | Notes |
 |---|---|---|
 | id | text | Created automatically. If an import row has an id that already exists, that record is updated. |
 | **date** | `YYYY-MM-DD` (import also accepts `DD/MM/YYYY`) | Date of procedure. Future dates are rejected. |
-| facility | text | Hospital or centre. Used for facility-specific privileging reports. |
+| facility | from the hospital list | Drop-down. Add hospitals in the Google Sheet's Lists tab (column H), or in the offline app's Settings. |
 | setting | Main OT · Daycare OT · Burns unit / burns OT · Procedure room / clinic · Ward / bedside · Emergency department · ICU · Outreach / visiting · Wound care clinic | |
 | patientRef | text | Case reference, for example `SR-<registry SurgID>`. |
-| patientName | text | Patient full name, for verification by credentialing authorities. Identifiable: see PRIVACY.md. |
+| patientName | text, CAPITAL LETTERS | Converted to capitals automatically. Symbols such as @ / . , ' ( ) - are allowed. Identifiable: see PRIVACY.md. |
 | patientId | text | NRIC or passport number. Identifiable. |
 | mrn | text | Hospital registration number (HRN/MRN). Identifiable. |
-| age | 0–120 | Years. |
+| age | text | A plain number is years (45). Units are allowed: `8m` months, `3w` weeks, `12d` days, or combined such as `1y 3m`. Analyses convert to years. |
 | sex | M · F | |
 | diagnosis | text | Indication. |
 | icd10 | text | Optional ICD-10 diagnosis code. |
-| **domain** | code (see below) | Filled in automatically if the procedure is in the built-in list. |
+| **domain** | one or more domain codes or names | Separate several with commas (names) or `;` (codes). A case counts once in each of its domains in per-domain tables, so those totals can exceed the number of cases. |
 | **procedure** | text | Pick from the list or type your own. Use consistent wording so counts group correctly. |
-| registry | text | The operation exactly as written in the hospital registry. It is filled in automatically by the registry import. |
 | remark | text | Outcome and/or complication in your own words. The yearly report's Remark column also shows the Clavien–Dindo grade, if one is set. |
 | additional | text | Secondary procedures in the same sitting. They are not counted separately. Log a second entry if you need them counted. |
-| approach | `INV` invasive (open) · `MIN` minimally invasive · `NON` non-invasive | Built-in defaults can be overridden. |
 | complexity | 1 Minor · 2 Intermediate · 3 Major · 4 Complex major | A local, pragmatic grading. It is **not** a national tariff or coding scheme. Defaults are suggestions. |
-| **role** | `P` · `PS` · `ST` · `SU` · `A` · `O` | See roles below. |
+| **role** | `P` · `S` · `A` · `O` | P = Performed, S = Supervise trainee, A = Assist, O = Observe. Older codes are converted (PS→P, ST/SU→S). |
 | supervisorTrainee | text | Name of the supervisor (for PS) or the trainee (for ST/SU). |
 | urgency | Elective · Emergency · Urgent / semi-elective | |
 | anaesthesia | GA · Regional block · Spinal / epidural · Local (LA) · WALANT · Sedation · Topical · None | |
@@ -40,17 +38,15 @@ The first 14 columns are the **core register**, shown in this order on the entry
 ## Roles
 | Code | Meaning | Counted as |
 |---|---|---|
-| P | Performed independently, as primary operator | Performed |
-| PS | Performed under senior supervision (supervisor scrubbed or present) | Performed |
-| ST | Supervised a trainee who performed the procedure, with you scrubbed | Supervised |
-| SU | Supervised a trainee, with you unscrubbed but immediately available | Supervised |
-| A | Assisted | Assisted |
-| O | Observed | Observed |
+| P | Performed | Performed |
+| S | Supervise trainee | Supervised |
+| A | Assist | Assisted |
+| O | Observe | Observed |
 
 These categories follow the general pattern used by surgical training e-logbooks (performed / supervised / assisted / observed). Check the exact definitions your credentialing committee requires before you submit counts.
 
 ## Domains
-`BURN-AC` Burns — acute · `BURN-RC` Burns — reconstruction & scar · `HAND` Hand & upper limb · `MICRO` Microsurgery & free tissue transfer · `LYMPH` Lymphatic & supermicrosurgery · `NERVE` Peripheral nerve & brachial plexus · `HN` Head & neck reconstruction · `CRANIO` Cleft & craniofacial · `FTRAUMA` Facial trauma · `SKINONC` Skin oncology & soft-tissue tumours · `BREAST` Breast surgery · `LOWLIMB` Lower limb & orthoplastic reconstruction · `TRUNK` Trunk, perineum & pressure injury · `AESTH` Aesthetic surgery & procedures · `GENITO` Genital & hypospadias · `VASCANOM` Vascular anomalies & paediatric plastics · `WOUND` Wound care · `GENRECON` General reconstruction & minor procedures · `OTHER`
+`BURN-AC` Burns — acute · `BURN-RC` Burns — reconstruction & scar · `HAND` Hand & upper limb · `MICRO` Microsurgery & free tissue transfer · `LYMPH` Lymphatic & supermicrosurgery · `NERVE` Peripheral nerve & brachial plexus · `HN` Head & neck reconstruction · `CRANIO` Cleft & craniofacial · `FTRAUMA` Facial trauma · `SKINONC` Skin oncology & soft-tissue tumours · `BREAST` Breast surgery · `LOWLIMB` Lower limb & orthoplastic reconstruction · `TRUNK` Trunk / perineum / pressure injury (renamed from "Trunk, perineum & pressure injury", because a comma in a name would clash with multi-domain lists; the old name is still recognised) · `AESTH` Aesthetic surgery & procedures · `GENITO` Genital & hypospadias · `VASCANOM` Vascular anomalies & paediatric plastics · `WOUND` Wound care · `GENRECON` General reconstruction & minor procedures · `OTHER`
 
 To add or rename procedures or domains, edit `js/taxonomy.js`. Records that already exist keep the values they were saved with.
 

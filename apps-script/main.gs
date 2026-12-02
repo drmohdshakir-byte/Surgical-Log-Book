@@ -7,48 +7,53 @@
  * ====================================================================== */
 
 var SLB_REG = 'Register', SLB_SET = 'Settings', SLB_LISTS = 'Lists', SLB_IMPORT = 'Registry import';
-var SLB_HEADERS = ['Date', 'Name', 'NRIC / ID', 'Age', 'Sex', 'Diagnosis', 'Procedure', 'Domain', 'Registry', 'Complexity', 'Role',
-  'Urgency', 'Anaesthesia', 'Remark (outcome / complication)', 'Facility', 'HRN / MRN', 'Case ref', 'Approach', 'Team',
+// Register layout (2026-12): 21 columns. Column numbers used below: NRIC 3, HRN 4, Age 5, Case ref 16, Entry ID 21.
+var SLB_HEADERS = ['Date of operation', 'Name', 'NRIC / ID', 'HRN / MRN', 'Age (e.g. 45, 8m, 12d)', 'Sex', 'Diagnosis', 'Procedure',
+  'Domain', 'Complexity', 'Role', 'Urgency', 'Anaesthesia', 'Remark (outcome / complication)', 'Facility', 'Case ref', 'Team',
   'Duration (min)', 'Notes', 'Source', 'Entry ID'];
+var SLB_COL_ID = 21;
+var SLB_AGE_PATTERN = '^\\s*\\d+(\\.\\d+)?\\s*([yYmMwWdD][a-zA-Z]*)?(\\s*\\d+(\\.\\d+)?\\s*[yYmMwWdD][a-zA-Z]*)*\\s*$';
 var SLB_PERIODS = { 'Full year': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 'Jan–Jun': [0, 1, 2, 3, 4, 5], 'Jul–Dec': [6, 7, 8, 9, 10, 11] };
-var SLB_FORM = { date: 'Date of operation', name: 'Patient name', nric: 'NRIC / ID', age: 'Age (years)', sex: 'Sex',
-  dx: 'Diagnosis', proc: 'Procedure', domain: 'Domain', registry: 'Registry / operation note (optional)', cx: 'Complexity',
-  role: 'Your role', urg: 'Urgency', an: 'Anaesthesia', remark: 'Remark (outcome / complication)', fac: 'Facility', hrn: 'HRN / MRN (optional)' };
+var SLB_FORM = { date: 'Date of operation', name: 'Patient name (CAPITAL LETTERS)', nric: 'NRIC / ID', hrn: 'HRN / MRN',
+  age: 'Age', sex: 'Sex', dx: 'Diagnosis', proc: 'Procedure', domain: 'Domain (tick all that apply)', cx: 'Complexity',
+  role: 'Your role', urg: 'Urgency', an: 'Anaesthesia', remark: 'Remark (outcome / complication)', fac: 'Facility' };
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Surgical Log Book')
     .addItem('Generate report… (A4 PDF)', 'showReportDialog')
     .addItem('Import pasted hospital registry', 'importRegistryFromTab')
     .addSeparator()
-    .addItem('Set up phone entry form', 'setupForm')
+    .addItem('Set up / update phone entry form', 'setupForm')
     .addItem('Show phone form link', 'showFormLink')
     .addItem('Turn on automatic half-yearly reports', 'installSchedule')
+    .addSeparator()
+    .addItem('Sort Register by date of operation', 'slbSortRegister')
     .addToUi();
 }
 
 // ---------------------------------------------------------------- pure helpers
 function slbIsDate_(v) { return v != null && typeof v === 'object' && typeof v.getTime === 'function' && !isNaN(v.getTime()); }
-function slbDomainName_(code) { return SLB.taxonomy.domainName(code); }
+function slbDomainName_(code) { return SLB.taxonomy.domainNames(code); }
 function slbComplexityLabel_(code) { return SLB.taxonomy.complexityLabel(code) || ''; }
 
 function slbRowToEntry_(row, fmtDate) {
   var d = row[0];
   var date = slbIsDate_(d) ? fmtDate(d) : SLB.io.parseDate(String(d || ''));
   var raw = {
-    date: date, patientName: row[1], patientId: row[2], age: row[3], sex: row[4], diagnosis: row[5], procedure: row[6],
-    domain: row[7], registry: row[8], complexity: row[9], role: row[10], urgency: row[11], anaesthesia: row[12], remark: row[13],
-    facility: row[14], mrn: row[15], patientRef: row[16], approach: row[17], supervisorTrainee: row[18], durationMin: row[19],
-    notes: row[20], tags: row[21], id: row[22]
+    date: date, patientName: row[1], patientId: row[2], mrn: row[3], age: row[4], sex: row[5], diagnosis: row[6], procedure: row[7],
+    domain: row[8], complexity: row[9], role: row[10], urgency: row[11], anaesthesia: row[12], remark: row[13],
+    facility: row[14], patientRef: row[15], supervisorTrainee: row[16], durationMin: row[17],
+    notes: row[18], tags: row[19], id: row[20]
   };
   var e = SLB.io.normalise(raw);
-  if (!row[22]) e.id = ''; // keep "no id" visible to caller
+  if (!row[20]) e.id = ''; // keep "no id" visible to caller
   return e;
 }
 
 function slbEntryToRow_(e) {
-  return [e.date, e.patientName, e.patientId, e.age === '' ? '' : Number(e.age), e.sex, e.diagnosis, e.procedure,
-    slbDomainName_(e.domain), e.registry, slbComplexityLabel_(e.complexity), e.role, e.urgency, e.anaesthesia, e.remark,
-    e.facility, e.mrn, e.patientRef, e.approach, e.supervisorTrainee, e.durationMin === '' ? '' : Number(e.durationMin),
+  return [e.date, e.patientName, e.patientId, e.mrn, e.age, e.sex, e.diagnosis, e.procedure,
+    slbDomainName_(e.domain), slbComplexityLabel_(e.complexity), e.role, e.urgency, e.anaesthesia, e.remark,
+    e.facility, e.patientRef, e.supervisorTrainee, e.durationMin === '' ? '' : Number(e.durationMin),
     e.notes, e.tags, e.id];
 }
 
@@ -63,9 +68,9 @@ function slbReportData_(all, year, period, facility) {
   return R;
 }
 
-// Part A rows: header + data with month separator rows. deid = drop Name and NRIC.
+// Part A rows: header + data with month separator rows. deid = drop Name, NRIC and HRN.
 function slbPartA_(R, deid) {
-  var cols = SLB.io.CORE.filter(function (c) { return !(deid && (c[0] === 'patientName' || c[0] === 'patientId')); });
+  var cols = SLB.io.CORE.filter(function (c) { return !(deid && (c[0] === 'patientName' || c[0] === 'patientId' || c[0] === 'mrn')); });
   var header = ['#'].concat(cols.map(function (c) { return c[1]; }));
   var rows = [], monthRows = [], cur = '', n = 0;
   R.entries.forEach(function (e) {
@@ -100,7 +105,7 @@ function slbPartB_(R, meta) {
     ['Performed (P + PS)', o.performed, pc(o.performed)], ['Supervised trainee (ST + SU)', o.supervised, pc(o.supervised)],
     ['Assisted (A)', o.assisted, pc(o.assisted)], ['Observed (O)', o.observed, pc(o.observed)],
     ['Major / complex major', o.majorPlus, pc(o.majorPlus)], ['Emergency', o.emergency, pc(o.emergency)],
-    ['Domains covered', o.domains + ' / ' + SLB.taxonomy.DOMAINS.length, ''], ['Median age (years)', R.ageMedian == null ? '—' : R.ageMedian, ''],
+    ['Domains covered', o.domains + ' / ' + SLB.taxonomy.DOMAINS.length, ''], ['Median age', R.ageMedianText, ''],
     ['Median duration (min)', o.medianDuration == null ? '—' : o.medianDuration, '']] });
   B.push({ title: 'B2. Analysis', text: R.narrative.length ? R.narrative : ['No cases in this period.'] });
   B.push({ title: 'B3. Monthly activity', header: ['Month', 'Performed', 'Supervised', 'Assisted', 'Observed', 'Total'], chart: true,
@@ -108,7 +113,9 @@ function slbPartB_(R, meta) {
       .concat([['Total', o.performed, o.supervised, o.assisted, o.observed, n]]) });
   B.push({ title: 'B4. Case mix by domain and role', header: ['Domain', 'Performed', 'Supervised', 'Assisted', 'Observed', 'Total', '% of period'],
     rows: R.domains.rows.map(function (r) { return [r.key].concat(r.cells, [r.total, pc(r.total)]); })
-      .concat([['Total'].concat(R.domains.colTotals, [n, n ? '100%' : '—'])]) });
+      .concat([['Total (case–domain entries)'].concat(R.domains.colTotals, [R.domains.grand, ''])]),
+    note: 'A case listed under several domains is counted once in each of them, so domain totals can exceed the ' + n + ' cases' +
+      (R.multiDomain ? ' (' + R.multiDomain + ' case' + (R.multiDomain === 1 ? '' : 's') + ' with more than one domain).' : '.') });
   B.push({ title: 'B5. Complexity', header: ['Complexity', 'n', '%'], rows: R.complexity.map(function (x) { return [x.key, x.count, pc(x.count)]; }) });
   B.push({ title: 'B6. Urgency', header: ['Urgency', 'n', '%'], rows: R.urgency.map(function (x) { return [x.key, x.count, pc(x.count)]; }) });
   B.push({ title: 'B7. Anaesthesia', header: ['Anaesthesia', 'n', '%'], rows: R.anaesthesia.map(function (x) { return [x.key, x.count, pc(x.count)]; }) });
@@ -155,7 +162,7 @@ function slbReadRegister_() {
 function slbExistingIds_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(SLB_REG), last = sh.getLastRow(), ids = {};
   if (last < 2) return ids;
-  sh.getRange(2, 23, last - 1, 1).getValues().forEach(function (r) { if (r[0]) ids[String(r[0])] = true; });
+  sh.getRange(2, SLB_COL_ID, last - 1, 1).getValues().forEach(function (r) { if (r[0]) ids[String(r[0])] = true; });
   return ids;
 }
 
@@ -166,47 +173,57 @@ function slbAppendEntries_(entries) {
     return r.map(function (v, i) { return (typeof v === 'string' && /^[=+\-@]/.test(v)) ? "'" + v : v; });
   });
   var start = sh.getLastRow() + 1;
-  sh.getRange(start, 3, rows.length, 1).setNumberFormat('@');
-  sh.getRange(start, 16, rows.length, 2).setNumberFormat('@');
+  sh.getRange(start, 3, rows.length, 3).setNumberFormat('@');   // NRIC, HRN, Age kept as typed
+  sh.getRange(start, 16, rows.length, 1).setNumberFormat('@');  // Case ref
+  sh.getRange(start, SLB_COL_ID, rows.length, 1).setNumberFormat('@');
   sh.getRange(start, 1, rows.length, SLB_HEADERS.length).setValues(rows);
-  var last = sh.getLastRow();
+  slbSortRegister();
+}
+
+// Keeps the Register in order of date of operation (oldest first)
+function slbSortRegister() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(SLB_REG), last = sh.getLastRow();
   if (last > 2) sh.getRange(2, 1, last - 1, SLB_HEADERS.length).sort({ column: 1, ascending: true });
 }
 
 // ---------------------------------------------------------------- phone form
 function setupForm() {
   var ui = SpreadsheetApp.getUi(), props = PropertiesService.getDocumentProperties(), ss = SpreadsheetApp.getActive();
-  var existing = props.getProperty('SLB_FORM_ID');
-  if (existing) { try { var f0 = FormApp.openById(existing); ui.alert('The phone form already exists:\n\n' + f0.getPublishedUrl()); return; } catch (err) { /* recreate */ } }
-  var T = SLB.taxonomy, s = slbSettings_();
-  var form = FormApp.create('Surgical Log — new case');
+  var T = SLB.taxonomy, s = slbSettings_(), form = null, isNew = false, existing = props.getProperty('SLB_FORM_ID');
+  if (existing) { try { form = FormApp.openById(existing); } catch (err) { form = null; } }
+  if (form) { form.getItems().forEach(function (it) { form.deleteItem(it); }); }   // rebuild in place: same link, same trigger
+  else { form = FormApp.create('Surgical Log — new case'); isNew = true; }
   form.setDescription('CONFIDENTIAL — patient identifiers. For the surgeon\'s personal log book only; entries go straight into the Master Register.')
     .setCollectEmail(false).setShowLinkToRespondAgain(true).setConfirmationMessage('Saved to your Surgical Log Book. ✔');
   try { form.setRequireLogin(true); } catch (err) { /* not available on all accounts */ }
   form.addDateItem().setTitle(SLB_FORM.date).setRequired(true);
-  form.addTextItem().setTitle(SLB_FORM.name);
+  form.addTextItem().setTitle(SLB_FORM.name).setHelpText('CAPITAL LETTERS only. Symbols such as @ / . , \' ( ) - are allowed, e.g. ALI BIN ABU @ AH MENG, B/O SITI')
+    .setValidation(FormApp.createTextValidation().setHelpText('Please type the name in CAPITAL LETTERS').requireTextMatchesPattern('^[^a-z]*$').build());
   form.addTextItem().setTitle(SLB_FORM.nric);
-  form.addTextItem().setTitle(SLB_FORM.age).setValidation(FormApp.createTextValidation().requireNumberBetween(0, 120).build());
+  form.addTextItem().setTitle(SLB_FORM.hrn);
+  form.addTextItem().setTitle(SLB_FORM.age).setHelpText('Years as a number (45), or with units: 8m = 8 months, 3w = 3 weeks, 12d = 12 days, 1y 3m')
+    .setValidation(FormApp.createTextValidation().setHelpText('Use e.g. 45, 8m, 3w, 12d or 1y 3m').requireTextMatchesPattern(SLB_AGE_PATTERN).build());
   form.addMultipleChoiceItem().setTitle(SLB_FORM.sex).setChoiceValues(['Male', 'Female']);
   form.addParagraphTextItem().setTitle(SLB_FORM.dx);
   form.addTextItem().setTitle(SLB_FORM.proc).setRequired(true).setHelpText('e.g. Free ALT flap, Cleft palate repair, Surgical debridement');
-  form.addListItem().setTitle(SLB_FORM.domain).setRequired(true).setChoiceValues(T.DOMAINS.map(function (d) { return d.name; }));
-  form.addParagraphTextItem().setTitle(SLB_FORM.registry);
+  form.addCheckboxItem().setTitle(SLB_FORM.domain).setRequired(true).setChoiceValues(T.DOMAINS.map(function (d) { return d.name; }));
   form.addListItem().setTitle(SLB_FORM.cx).setChoiceValues(T.COMPLEXITY.map(function (c) { return c.label; }));
   form.addListItem().setTitle(SLB_FORM.role).setRequired(true).setChoiceValues(T.ROLES.map(function (r) { return r.code + ' — ' + r.label; }));
   form.addListItem().setTitle(SLB_FORM.urg).setChoiceValues(T.URGENCY);
   form.addListItem().setTitle(SLB_FORM.an).setChoiceValues(T.ANAESTHESIA);
   form.addParagraphTextItem().setTitle(SLB_FORM.remark);
-  var facs = ss.getSheetByName(SLB_LISTS).getRange('H2:H30').getValues().map(function (r) { return String(r[0]).trim(); }).filter(String);
-  if (facs.length) form.addMultipleChoiceItem().setTitle(SLB_FORM.fac).setChoiceValues(facs).showOtherOption(true);
+  var facs = ss.getSheetByName(SLB_LISTS).getRange('H2:H51').getValues().map(function (r) { return String(r[0]).trim(); }).filter(String);
+  if (facs.length) form.addListItem().setTitle(SLB_FORM.fac).setChoiceValues(facs).setHelpText('To add a hospital: type it in the Lists tab (column H), then run "Set up / update phone entry form" again');
   else form.addTextItem().setTitle(SLB_FORM.fac);
-  form.addTextItem().setTitle(SLB_FORM.hrn);
-  form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
-  if (s.folderId) { try { DriveApp.getFileById(form.getId()).moveTo(DriveApp.getFolderById(s.folderId).getParents().next()); } catch (err) { /* leave in My Drive */ } }
-  ScriptApp.newTrigger('slbOnFormSubmit').forForm(form).onFormSubmit().create();
-  props.setProperty('SLB_FORM_ID', form.getId());
-  ui.alert('Phone form created.\n\nOpen this link on your phone and add it to your home screen:\n\n' + form.getPublishedUrl() +
-    '\n\nEach submission is added to the Register automatically (sorted by date). Keep the link private.');
+  if (isNew) {
+    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+    if (s.folderId) { try { DriveApp.getFileById(form.getId()).moveTo(DriveApp.getFolderById(s.folderId).getParents().next()); } catch (err) { /* leave in My Drive */ } }
+    props.setProperty('SLB_FORM_ID', form.getId());
+  }
+  var hasTrigger = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'slbOnFormSubmit'; });
+  if (!hasTrigger) ScriptApp.newTrigger('slbOnFormSubmit').forForm(form).onFormSubmit().create();
+  ui.alert((isNew ? 'Phone form created.' : 'Phone form updated with the new fields — the link stays the same.') +
+    '\n\n' + form.getPublishedUrl() + '\n\nEach submission is added to the Register automatically, in date order. Keep the link private.');
 }
 
 function showFormLink() {
@@ -220,11 +237,11 @@ function slbOnFormSubmit(e) {
   e.response.getItemResponses().forEach(function (ir) { a[ir.getItem().getTitle()] = ir.getResponse(); });
   var s = slbSettings_();
   var raw = {
-    date: a[SLB_FORM.date], patientName: String(a[SLB_FORM.name] || '').toUpperCase(), patientId: a[SLB_FORM.nric], age: a[SLB_FORM.age],
+    date: a[SLB_FORM.date], patientName: String(a[SLB_FORM.name] || '').toUpperCase(), patientId: a[SLB_FORM.nric], mrn: a[SLB_FORM.hrn], age: a[SLB_FORM.age],
     sex: a[SLB_FORM.sex] === 'Male' ? 'M' : a[SLB_FORM.sex] === 'Female' ? 'F' : '', diagnosis: a[SLB_FORM.dx], procedure: a[SLB_FORM.proc],
-    domain: a[SLB_FORM.domain], registry: a[SLB_FORM.registry], complexity: a[SLB_FORM.cx],
+    domain: [].concat(a[SLB_FORM.domain] || []).join(', '), complexity: a[SLB_FORM.cx],
     role: String(a[SLB_FORM.role] || '').split(' — ')[0], urgency: a[SLB_FORM.urg], anaesthesia: a[SLB_FORM.an], remark: a[SLB_FORM.remark],
-    facility: a[SLB_FORM.fac] || s.defaultFacility, mrn: a[SLB_FORM.hrn], tags: 'Phone form',
+    facility: a[SLB_FORM.fac] || s.defaultFacility, tags: 'Phone form',
     id: 'form-' + e.response.getId()
   };
   var entry = SLB.io.normalise(raw);
@@ -306,8 +323,8 @@ function generateReport(opts) {
   shA.getRange(1, 1, 1, W).setFontWeight('bold').setBackground('#0f6b74').setFontColor('#ffffff');
   A.monthRows.forEach(function (i) { shA.getRange(i + 2, 1, 1, W).merge().setFontWeight('bold').setBackground('#e3eff0'); });
   shA.setFrozenRows(1);
-  var widths = { '#': 26, 'Date': 66, 'Name': 120, 'NRIC / ID': 92, 'Age': 32, 'Sex': 28, 'Diagnosis': 140, 'Procedure': 120, 'Domain': 92,
-    'Registry': 160, 'Complexity': 68, 'Role': 32, 'Urgency': 62, 'Anaesthesia': 68, 'Remark (outcome / complication)': 110 };
+  var widths = { '#': 26, 'Date of operation': 66, 'Name': 130, 'NRIC / ID': 92, 'HRN / MRN': 66, 'Age': 40, 'Sex': 28, 'Diagnosis': 160,
+    'Procedure': 150, 'Domain': 110, 'Complexity': 68, 'Role': 30, 'Urgency': 62, 'Anaesthesia': 68, 'Remark (outcome / complication)': 120 };
   A.header.forEach(function (h, i) { shA.setColumnWidth(i + 1, widths[h] || 80); });
 
   // Part B

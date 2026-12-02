@@ -259,15 +259,15 @@
       var d1 = doc('Doctor Involve_1', 'Role_1', 'Rank Doctor inv_1'), d2 = doc('Doctor Involve_2', 'Role_2', 'Rank Doctor Involve_2'), d3 = doc('Doctor Involve_3', 'Role_3', 'Rank Doctor Involve_3'), d0 = doc('Operating Doctor', 'Role Operating', 'Rank Operating');
       if (isOp) {
         var rr = s(col(r, 'Role Operating')), r1 = s(col(r, 'Role_1'));
-        if (/supervis/i.test(rr)) { role = 'ST'; notes.push('Registry role: Supervisor — scrubbed/unscrubbed not recorded; logged as ST.'); }
-        else if (/surgeon/i.test(r1)) { role = 'P'; notes.push('Registry lists a co-surgeon; logged as P — change to ST if you supervised.'); }
+        if (/supervis/i.test(rr)) { role = 'S'; notes.push('Registry role: Supervisor; logged as S.'); }
+        else if (/surgeon/i.test(r1)) { role = 'P'; notes.push('Registry lists a co-surgeon; logged as P — change to S if you supervised.'); }
         else if (/assist/i.test(rr)) role = 'A';
         else role = 'P';
         regRole = 'Operating doctor — ' + [rr, s(col(r, 'Rank Operating'))].filter(Boolean).join(', ');
         team = [d1, d2, d3];
       } else {
         var n = isI1 ? 1 : isI2 ? 2 : 3, rl = s(col(r, 'Role_' + n));
-        if (/supervis/i.test(rl)) { role = 'ST'; notes.push('Registry role: Supervisor — scrubbed/unscrubbed not recorded; logged as ST.'); }
+        if (/supervis/i.test(rl)) { role = 'S'; notes.push('Registry role: Supervisor; logged as S.'); }
         else if (/assist/i.test(rl)) role = 'A';
         else { role = 'P'; notes.push('Registry role "' + rl + '" with another listed operating surgeon; logged as P — review (co-surgeon vs supervisor).'); }
         regRole = 'Doctor involved ' + n + ' — ' + rl;
@@ -293,11 +293,11 @@
       if (date) years[date.slice(0, 4)] = (years[date.slice(0, 4)] || 0) + 1;
       out.push({
         id: 'reg' + (date.slice(0, 4) || 'x') + '-' + sid, date: date, patientName: s(col(r, 'Name of Patient')).toUpperCase(), patientId: s(col(r, 'NRIC')),
-        age: age, sex: /^m/i.test(sex) ? 'M' : /^f/i.test(sex) ? 'F' : '', diagnosis: dx, procedure: c.procedure, domain: c.domain, registry: op,
+        age: age, sex: /^m/i.test(sex) ? 'M' : /^f/i.test(sex) ? 'F' : '', diagnosis: dx, procedure: c.procedure, domain: c.domain,
         complexity: String(c.complexity || ''), role: role, urgency: '', anaesthesia: an, remark: remark,
         complication: 'UNK', facility: /kulai/i.test(loc) ? 'Hospital Kulai' : '', setting: 'Main OT', mrn: s(col(r, 'HRN')), patientRef: 'SR-' + sid,
-        approach: c.approach, supervisorTrainee: team.filter(Boolean).join('; '), laterality: lat, durationMin: dur,
-        tags: 'registry-' + (date.slice(0, 4) || ''), notes: notes.join(' ')
+        supervisorTrainee: team.filter(Boolean).join('; '), laterality: lat, durationMin: dur,
+        tags: 'registry-' + (date.slice(0, 4) || ''), notes: notes.join(' ') + (op ? ' Registry wording: ' + op : '')
       });
     }
     return { entries: out, years: years };

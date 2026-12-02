@@ -9,21 +9,58 @@
 
   // Order here = CSV column order. See docs/DATA-DICTIONARY.md
   // The first 14 (after id) are the owner's core register columns, in report order.
-  var FIELDS = ['id', 'date', 'patientName', 'patientId', 'age', 'sex', 'diagnosis', 'procedure', 'domain', 'registry',
+  var FIELDS = ['id', 'date', 'patientName', 'patientId', 'mrn', 'age', 'sex', 'diagnosis', 'procedure', 'domain',
     'complexity', 'role', 'urgency', 'anaesthesia', 'remark',
-    'complication', 'facility', 'setting', 'mrn', 'patientRef', 'icd10', 'additional', 'approach', 'supervisorTrainee',
+    'complication', 'facility', 'setting', 'patientRef', 'icd10', 'additional', 'supervisorTrainee',
     'laterality', 'durationMin', 'tbsa', 'tags', 'notes', 'createdAt', 'updatedAt'];
 
   // Core register columns (report table order) with display headings
-  var CORE = [['date', 'Date'], ['patientName', 'Name'], ['patientId', 'NRIC / ID'], ['age', 'Age'], ['sex', 'Sex'],
-    ['diagnosis', 'Diagnosis'], ['procedure', 'Procedure'], ['domain', 'Domain'], ['registry', 'Registry'],
+  var CORE = [['date', 'Date of operation'], ['patientName', 'Name'], ['patientId', 'NRIC / ID'], ['mrn', 'HRN / MRN'], ['age', 'Age'], ['sex', 'Sex'],
+    ['diagnosis', 'Diagnosis'], ['procedure', 'Procedure'], ['domain', 'Domain'],
     ['complexity', 'Complexity'], ['role', 'Role'], ['urgency', 'Urgency'], ['anaesthesia', 'Anaesthesia'],
     ['remark', 'Remark (outcome / complication)']];
 
-  // Older column names still accepted on import
-  var LEGACY = { outcome: 'outcome' };
+  // Older column names still accepted on import (registry → Notes, approach is no longer kept)
+  var LEGACY = { outcome: 'outcome', registry: 'registry', approach: 'approach', date: 'date' };
 
   var REQUIRED = ['date', 'domain', 'procedure', 'role'];
+
+  // Age: plain number = years; or with units y / m (months) / w (weeks) / d (days), e.g. "8m", "12d", "1y 3m".
+  var AGE_TOKEN = /(\d+(?:\.\d+)?)(y(?:ears?|rs?)?|m(?:o|os|ths?|onths?)?|w(?:ks?|eeks?)?|d(?:ays?)?)/g;
+  function parseAge(v) {
+    var s = clean(v).toLowerCase().replace(/\s+/g, '');
+    if (!s) return { text: '', years: null };
+    if (/^\d+(\.\d+)?$/.test(s)) return { text: s, years: Number(s) };
+    if (!new RegExp('^(?:' + AGE_TOKEN.source + ')+$').test(s)) return null;
+    var m, parts = [], years = 0, per = { y: 1, m: 1 / 12, w: 7 / 365.25, d: 1 / 365.25 };
+    AGE_TOKEN.lastIndex = 0;
+    while ((m = AGE_TOKEN.exec(s))) { var u = m[2].charAt(0); parts.push(m[1] + u); years += Number(m[1]) * per[u]; }
+    return { text: parts.join(' '), years: years };
+  }
+  function ageYears(v) { var a = parseAge(v); return a && a.years !== null ? a.years : null; }
+
+  function roleCode(v) {
+    var s = clean(v); if (!s) return '';
+    var head = s.split(/\s+[—–-]\s+/)[0].trim().toUpperCase();
+    if (T.LEGACY_ROLES[head]) return T.LEGACY_ROLES[head];
+    if (T.ROLES.some(function (r) { return r.code === head; })) return head;
+    var l = s.toLowerCase();
+    if (/^perform/.test(l)) return 'P';
+    if (/^supervis/.test(l)) return 'S';
+    if (/^assist/.test(l)) return 'A';
+    if (/^observ/.test(l)) return 'O';
+    return head;
+  }
+
+  function parseDomains(v) {
+    var s = clean(v); if (!s) return '';
+    Object.keys(T.DOMAIN_ALIASES).forEach(function (k) {
+      s = s.replace(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), T.DOMAIN_ALIASES[k]);
+    });
+    var out = [];
+    s.split(/\s*[;,]\s*/).forEach(function (p) { if (!p) return; var c = codeFrom(T.DOMAINS, p); if (out.indexOf(c) === -1) out.push(c); });
+    return out.join(';');
+  }
 
   function uuid() {
     if (root.crypto && root.crypto.randomUUID) return root.crypto.randomUUID();
@@ -42,11 +79,13 @@
     return '';
   }
 
+  // Calendar check done in UTC so it is correct in every time zone (UTC+8 included)
   function validDate(iso) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
-    var d = new Date(iso + 'T00:00:00');
-    return !isNaN(d) && d.toISOString().slice(0, 10) === iso;
+    var y = +iso.slice(0, 4), m = +iso.slice(5, 7), d = +iso.slice(8, 10), t = new Date(Date.UTC(y, m - 1, d));
+    return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
   }
+  function localISO(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 
   // Map free-text values from spreadsheets to codes where unambiguous.
   function codeFrom(list, v, key) {
@@ -62,20 +101,22 @@
   function normalise(raw) {
     var e = {};
     FIELDS.forEach(function (f) { e[f] = clean(raw[f]); });
-    // Migrations from earlier versions
-    if (!e.registry && /^Registry:\s*/.test(e.additional)) { e.registry = e.additional.replace(/^Registry:\s*/, ''); e.additional = ''; }
+    // Migrations from earlier versions: registry wording now lives in Notes; approach is no longer kept
+    var reg = clean(raw.registry);
+    if (!reg && /^Registry:\s*/.test(e.additional)) { reg = e.additional.replace(/^Registry:\s*/, ''); e.additional = ''; }
+    if (reg && e.notes.indexOf(reg) === -1) e.notes = (e.notes ? e.notes + ' ' : '') + 'Registry wording: ' + reg;
     if (!e.remark && clean(raw.outcome)) e.remark = clean(raw.outcome);
     e.date = parseDate(e.date) || e.date;
-    e.role = String(codeFrom(T.ROLES, e.role)).toUpperCase();
-    e.approach = String(codeFrom(T.APPROACHES, e.approach)).toUpperCase();
-    e.domain = codeFrom(T.DOMAINS, e.domain);
+    e.patientName = e.patientName.toUpperCase();
+    var age = parseAge(e.age); if (age) e.age = age.text;
+    e.role = roleCode(e.role);
+    e.domain = parseDomains(e.domain);
     e.complication = e.complication ? codeFrom(T.COMPLICATIONS, e.complication) : '';
     var cx = codeFrom(T.COMPLEXITY, e.complexity); e.complexity = cx === '' ? '' : String(cx);
-    // Fill domain/approach/complexity from the taxonomy if the procedure is known and fields are blank
+    // Fill domain/complexity from the taxonomy if the procedure is known and fields are blank
     var known = T.findProcedure(e.procedure);
     if (known) {
       if (!e.domain) e.domain = known.domain;
-      if (!e.approach) e.approach = known.approach;
       if (!e.complexity) e.complexity = String(known.complexity);
     }
     if (!e.id) e.id = uuid();
@@ -89,12 +130,11 @@
     var errs = [];
     REQUIRED.forEach(function (f) { if (!e[f]) errs.push(f + ' is required'); });
     if (e.date && !validDate(e.date)) errs.push('date "' + e.date + '" is not a valid date (use YYYY-MM-DD or DD/MM/YYYY)');
-    if (e.date && validDate(e.date) && e.date > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) errs.push('date is in the future');
-    if (e.role && !T.ROLES.some(function (r) { return r.code === e.role; })) errs.push('role "' + e.role + '" not recognised (use P, PS, ST, SU, A, O)');
-    if (e.approach && !T.APPROACHES.some(function (r) { return r.code === e.approach; })) errs.push('approach "' + e.approach + '" not recognised (use INV, MIN, NON)');
-    if (e.domain && !T.domainByCode(e.domain)) errs.push('domain "' + e.domain + '" not recognised');
+    if (e.date && validDate(e.date) && e.date > localISO(new Date(Date.now() + 864e5))) errs.push('date is in the future');
+    if (e.role && !T.ROLES.some(function (r) { return r.code === e.role; })) errs.push('role "' + e.role + '" not recognised (use P, S, A, O)');
+    T.domainList(e.domain).forEach(function (d) { if (!T.domainByCode(d)) errs.push('domain "' + d + '" not recognised'); });
     if (e.complexity && !/^[1-4]$/.test(e.complexity)) errs.push('complexity must be 1–4');
-    if (e.age && (isNaN(Number(e.age)) || Number(e.age) < 0 || Number(e.age) > 120)) errs.push('age must be 0–120');
+    if (e.age) { var a = parseAge(e.age); if (!a) errs.push('age "' + e.age + '" not understood (use e.g. 45, 8m, 3w, 12d or 1y 3m)'); else if (a.years > 120) errs.push('age must be 120 years or less'); }
     if (e.durationMin && (isNaN(Number(e.durationMin)) || Number(e.durationMin) < 0)) errs.push('durationMin must be a positive number');
     if (e.tbsa && (isNaN(Number(e.tbsa)) || Number(e.tbsa) < 0 || Number(e.tbsa) > 100)) errs.push('tbsa must be 0–100');
     if (e.complication && !T.COMPLICATIONS.some(function (c) { return c.code === e.complication; })) errs.push('complication "' + e.complication + '" not recognised');
@@ -168,7 +208,7 @@
     return { ok: ok, errors: errors, meta: data.meta || {} };
   }
 
-  var api = { SCHEMA_VERSION: SCHEMA_VERSION, FIELDS: FIELDS, CORE: CORE, REQUIRED: REQUIRED, uuid: uuid, parseDate: parseDate, validDate: validDate,
+  var api = { SCHEMA_VERSION: SCHEMA_VERSION, FIELDS: FIELDS, CORE: CORE, parseAge: parseAge, ageYears: ageYears, roleCode: roleCode, parseDomains: parseDomains, localISO: localISO, REQUIRED: REQUIRED, uuid: uuid, parseDate: parseDate, validDate: validDate,
     normalise: normalise, validate: validate, parseCSV: parseCSV, toCSV: toCSV, fromCSV: fromCSV, toJSON: toJSON, fromJSON: fromJSON };
   root.SLB = root.SLB || {};
   root.SLB.io = api;

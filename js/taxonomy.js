@@ -14,14 +14,14 @@
 (function (root) {
   'use strict';
 
+  // Owner's role scheme (2026-12): four roles. Older codes are mapped on import (LEGACY_ROLES).
   var ROLES = [
-    { code: 'P',  label: 'Performed — independent (primary operator)', group: 'Performed' },
-    { code: 'PS', label: 'Performed — with senior supervision',        group: 'Performed' },
-    { code: 'ST', label: 'Supervised trainee — scrubbed',               group: 'Supervised' },
-    { code: 'SU', label: 'Supervised trainee — unscrubbed / available', group: 'Supervised' },
-    { code: 'A',  label: 'Assisted',                                    group: 'Assisted' },
-    { code: 'O',  label: 'Observed',                                    group: 'Observed' }
+    { code: 'P', label: 'Performed',         group: 'Performed' },
+    { code: 'S', label: 'Supervise trainee', group: 'Supervised' },
+    { code: 'A', label: 'Assist',            group: 'Assisted' },
+    { code: 'O', label: 'Observe',           group: 'Observed' }
   ];
+  var LEGACY_ROLES = { PS: 'P', ST: 'S', SU: 'S' };
 
   var APPROACHES = [
     { code: 'INV', label: 'Invasive (open surgery)' },
@@ -129,7 +129,7 @@
       ['Reverse sural flap', 'INV', 3], ['Open fracture debridement (orthoplastic)', 'INV', 3],
       ['Local perforator flap — lower limb', 'INV', 3], ['Split-thickness skin graft — lower limb', 'INV', 2]
     ]},
-    { code: 'TRUNK', name: 'Trunk, perineum & pressure injury', procedures: [
+    { code: 'TRUNK', name: 'Trunk / perineum / pressure injury', procedures: [
       ['Pressure injury debridement and flap closure', 'INV', 3], ['Abdominal wall reconstruction', 'INV', 4],
       ['Component separation', 'INV', 4], ['Perineal / pelvic reconstruction', 'INV', 4],
       ['Pilonidal sinus excision and flap', 'INV', 2], ['Hidradenitis excision and reconstruction', 'INV', 3],
@@ -169,6 +169,11 @@
     return null;
   }
   function domainName(code) { var d = domainByCode(code); return d ? d.name : (code || 'Unassigned'); }
+  // Old names still recognised (a comma in a name clashes with multi-domain lists)
+  var DOMAIN_ALIASES = { 'trunk, perineum & pressure injury': 'TRUNK' };
+  // A case may have several domains, stored as codes joined by ';'
+  function domainList(v) { return String(v || '').split(';').map(function (x) { return x.trim(); }).filter(Boolean); }
+  function domainNames(v) { return domainList(v).map(domainName).join(', '); }
   function roleLabel(code) { for (var i = 0; i < ROLES.length; i++) if (ROLES[i].code === code) return ROLES[i].label; return code || ''; }
   function roleGroup(code) { for (var i = 0; i < ROLES.length; i++) if (ROLES[i].code === code) return ROLES[i].group; return 'Unknown'; }
   function approachLabel(code) { for (var i = 0; i < APPROACHES.length; i++) if (APPROACHES[i].code === code) return APPROACHES[i].label.split(' (')[0]; return code || ''; }
@@ -185,7 +190,7 @@
   var api = {
     ROLES: ROLES, APPROACHES: APPROACHES, COMPLEXITY: COMPLEXITY, URGENCY: URGENCY,
     ANAESTHESIA: ANAESTHESIA, SETTINGS: SETTINGS, COMPLICATIONS: COMPLICATIONS, DOMAINS: DOMAINS,
-    domainByCode: domainByCode, domainName: domainName, roleLabel: roleLabel, roleGroup: roleGroup,
+    domainByCode: domainByCode, domainName: domainName, domainList: domainList, domainNames: domainNames, DOMAIN_ALIASES: DOMAIN_ALIASES, LEGACY_ROLES: LEGACY_ROLES, roleLabel: roleLabel, roleGroup: roleGroup,
     approachLabel: approachLabel, complexityLabel: complexityLabel, findProcedure: findProcedure
   };
 

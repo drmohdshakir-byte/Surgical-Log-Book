@@ -20,14 +20,14 @@
       // gentle growth over time: later dates more likely
       var t = end - span * (1 - Math.sqrt(r()));
       var roleRoll = r(), yearsIn = (t - (end - span)) / span;
-      var role = roleRoll < 0.40 + 0.15 * yearsIn ? 'P' : roleRoll < 0.55 ? 'ST' : roleRoll < 0.68 ? 'SU' : roleRoll < 0.85 ? 'PS' : roleRoll < 0.97 ? 'A' : 'O';
+      var role = roleRoll < 0.55 + 0.15 * yearsIn ? 'P' : roleRoll < 0.85 ? 'S' : roleRoll < 0.97 ? 'A' : 'O';
       var compRoll = r();
       var comp = compRoll < 0.12 ? 'UNK' : compRoll < 0.84 ? 'NONE' : compRoll < 0.92 ? 'CD-I' : compRoll < 0.96 ? 'CD-II' : compRoll < 0.98 ? 'CD-IIIa' : 'CD-IIIb';
       out.push({
         id: 'demo-' + i, date: new Date(t).toISOString().slice(0, 10), facility: r() < 0.7 ? facilities[0] : r() < 0.8 ? facilities[1] : facilities[2],
         setting: p[2] >= 3 ? 'Main OT' : pick(['Daycare OT', 'Procedure room / clinic', 'Ward / bedside', 'Main OT']),
-        patientRef: 'DEMO' + (1000 + i), age: String(Math.floor(r() * 80) + 1), sex: r() < 0.55 ? 'M' : 'F',
-        diagnosis: 'Synthetic case', icd10: '', domain: d.code, procedure: p[0], additional: '', approach: p[1], complexity: String(p[2]),
+        patientRef: 'DEMO' + (1000 + i), age: r() < 0.1 ? String(Math.floor(r() * 11) + 1) + 'm' : String(Math.floor(r() * 80) + 1), sex: r() < 0.55 ? 'M' : 'F',
+        diagnosis: 'Synthetic case', icd10: '', domain: r() < 0.08 ? d.code + ';WOUND' : d.code, procedure: p[0], additional: '', complexity: String(p[2]),
         role: role, supervisorTrainee: '', urgency: d.code === 'BURN-AC' || d.code === 'FTRAUMA' || r() < 0.2 ? 'Emergency' : 'Elective',
         anaesthesia: p[2] >= 3 ? 'GA' : pick(['Local (LA)', 'WALANT', 'Regional block', 'GA']), laterality: '',
         durationMin: String(Math.round((20 + p[2] * p[2] * 25 * (0.6 + r())) / 5) * 5), tbsa: d.code === 'BURN-AC' ? String(Math.round(r() * 40 + 2)) : '',

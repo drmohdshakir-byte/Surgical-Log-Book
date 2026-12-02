@@ -43,7 +43,6 @@
       <select id="fRole"><option value="">All roles</option></select>
     </label>
     <label>Domain <select id="fDomain"><option value="">All domains</option></select></label>
-    <label>Approach <select id="fApproach"><option value="">All</option></select></label>
     <button type="button" id="fReset" class="ghost">Reset</button>
   </section>
 
@@ -55,8 +54,7 @@
         <div class="seg" id="tsPeriod"><button data-p="month" class="active">Monthly</button><button data-p="year">Yearly</button></div>
         <div id="chTime"></div></div>
       <div class="card"><h3>Case mix by domain &amp; role</h3><div id="chDomain"></div></div>
-      <div class="card"><h3>Approach</h3><div id="chApproach"></div>
-        <h3>Complexity</h3><div id="chComplexity"></div></div>
+      <div class="card"><h3>Complexity</h3><div id="chComplexity"></div></div>
       <div class="card"><h3>Top 15 procedures</h3><div id="chTopProc"></div></div>
     </div>
     <div class="card"><h3>Domain × year heat-map</h3><div id="heatmap" class="scroll"></div></div>
@@ -75,30 +73,28 @@
       <p class="warn small">Patient identifiers are kept only in this browser and in files you export. Share only with healthcare governing bodies and authorities; never upload backups to the public repository.</p>
       <input type="hidden" name="id">
       <fieldset class="core"><legend>Register entry</legend>
-        <label>1. Date* <input type="date" name="date" required></label>
-        <label class="wide">2. Name <input name="patientName"></label>
+        <label>1. Date of operation* <input type="date" name="date" required></label>
+        <label class="wide">2. Name (CAPITAL LETTERS) <input name="patientName" class="caps" pattern="[^a-z]*" title="Capital letters; symbols such as @ / . , ' ( ) - are allowed" placeholder="e.g. ALI BIN ABU @ AH MENG"></label>
         <label>3. NRIC / ID <input name="patientId"></label>
-        <label>4. Age (years) <input name="age" type="number" min="0" max="120" step="1"></label>
-        <label>5. Sex <select name="sex"><option value="">—</option><option value="M">Male</option><option value="F">Female</option></select></label>
-        <label class="full">6. Diagnosis <input name="diagnosis"></label>
-        <label class="full">7. Procedure* <input name="procedure" list="dlProcedure" required placeholder="start typing and pick from the list, or type your own"></label>
-        <label class="wide">8. Domain* <select name="domain" required></select></label>
-        <label class="full">9. Registry (operation as written in hospital registry) <textarea name="registry" rows="2"></textarea></label>
+        <label>4. HRN / MRN <input name="mrn"></label>
+        <label>5. Age <input name="age" placeholder="45, 8m, 3w, 12d, 1y 3m" title="Number = years; m = months, w = weeks, d = days"></label>
+        <label>6. Sex <select name="sex"><option value="">—</option><option value="M">Male</option><option value="F">Female</option></select></label>
+        <label class="full">7. Diagnosis <input name="diagnosis"></label>
+        <label class="full">8. Procedure* <input name="procedure" list="dlProcedure" required placeholder="start typing and pick from the list, or type your own"></label>
+        <label class="full">9. Domain* (select one or more — hold Ctrl / ⌘ to pick several) <select name="domain" multiple size="6" required></select></label>
         <label>10. Complexity <select name="complexity"></select></label>
         <label class="wide">11. Role* <select name="role" required></select></label>
         <label>12. Urgency <select name="urgency"></select></label>
         <label>13. Anaesthesia <select name="anaesthesia"></select></label>
         <label class="full">14. Remark (outcome / complication) <textarea name="remark" rows="2" placeholder="e.g. graft take 95%; SSI treated with oral antibiotics"></textarea></label>
+        <label class="wide">Facility <select name="facility"></select></label>
       </fieldset>
       <details class="more"><summary>More details (optional)</summary>
         <fieldset>
           <label class="wide">Complication grade (Clavien–Dindo) <select name="complication"></select></label>
-          <label class="wide">Facility <input name="facility" list="dlFacility"></label>
           <label>Setting <select name="setting"></select></label>
-          <label>HRN / MRN <input name="mrn"></label>
           <label>Case ref <input name="patientRef" placeholder="e.g. SR-6700"></label>
           <label>ICD-10 <input name="icd10"></label>
-          <label>Approach <select name="approach"></select></label>
           <label>Laterality <select name="laterality"><option></option><option>Left</option><option>Right</option><option>Bilateral</option><option>Midline / N/A</option></select></label>
           <label>Duration (min) <input name="durationMin" type="number" min="0" step="5"></label>
           <label>TBSA % (burns) <input name="tbsa" type="number" min="0" max="100" step="0.5"></label>
@@ -182,6 +178,7 @@
           <label>MMC / NSR no. <input name="regNo"></label>
           <label class="wide">Position / department <input name="position" placeholder="e.g. Consultant Plastic Surgeon"></label>
           <label class="wide">Default facility <input name="defaultFacility"></label>
+          <label class="full">Hospitals for the Facility drop-down (one per line) <textarea name="hospitals" rows="4" placeholder="Hospital Sultanah Aminah&#10;Hospital Kulai"></textarea></label>
           <label class="full">Registry name matching — your name spellings, comma-separated <input name="nameVariants" placeholder="e.g. shakir, syakir, bathusha, batusha, badusha, bhatusha"></label>
           <div class="actions"><button class="primary" type="submit">Save profile</button><span class="msg" id="setMsg"></span></div>
         </form>
@@ -213,7 +210,6 @@
 </main>
 
 <datalist id="dlProcedure"></datalist>
-<datalist id="dlFacility"></datalist>
 <footer class="muted small">Offline · data stays on this device · <a href="https://github.com/drmohdshakir-byte/Surgical-Log-Book">source</a></footer>
 
 <script src="js/taxonomy.js"></script>

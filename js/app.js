@@ -6,8 +6,9 @@
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
 
   var state = { tab: 'dashboard', tsPeriod: 'month', sort: { key: 'date', dir: -1 }, page: 0, pageSize: 50, settings: {} };
-  var ROLE_KEYS = ['P', 'PS', 'ST', 'SU', 'A', 'O'];
-  var ROLE_SHORT = { P: 'Performed', PS: 'Performed (supervised)', ST: 'Supervised trainee (scrubbed)', SU: 'Supervised trainee (unscrubbed)', A: 'Assisted', O: 'Observed' };
+  var ROLE_KEYS = ['P', 'S', 'A', 'O'];
+  var ROLE_SHORT = { P: 'Performed', S: 'Supervise trainee', A: 'Assist', O: 'Observe' };
+  var ROLE_TEXT = 'Role: P = performed · S = supervise trainee · A = assist · O = observe.';
 
   function opt(v, l, sel) { return '<option value="' + esc(v) + '"' + (sel ? ' selected' : '') + '>' + esc(l) + '</option>'; }
   function today() { return A.isoDate(new Date()); }
@@ -21,8 +22,7 @@
   // ---------- setup ----------
   function fillSelects() {
     var f = $('#entryForm');
-    f.domain.innerHTML = opt('', '— select domain —') + T.DOMAINS.map(function (d) { return opt(d.code, d.name); }).join('');
-    f.approach.innerHTML = opt('', '— select —') + T.APPROACHES.map(function (a) { return opt(a.code, a.label); }).join('');
+    f.domain.innerHTML = T.DOMAINS.map(function (d) { return opt(d.code, d.name); }).join('');
     f.complexity.innerHTML = opt('', '—') + T.COMPLEXITY.map(function (c) { return opt(c.code, c.code + ' — ' + c.label); }).join('');
     f.role.innerHTML = opt('', '— select role —') + T.ROLES.map(function (r) { return opt(r.code, r.code + ' — ' + r.label); }).join('');
     f.setting.innerHTML = opt('', '—') + T.SETTINGS.map(function (s) { return opt(s, s); }).join('');
@@ -33,7 +33,6 @@
     $('#fRole').innerHTML = opt('', 'All roles') + ['Performed', 'Supervised', 'Assisted', 'Observed'].map(function (g) { return opt('group:' + g, 'All ' + g.toLowerCase()); }).join('') +
       T.ROLES.map(function (r) { return opt(r.code, r.code + ' — ' + r.label); }).join('');
     $('#fDomain').innerHTML = opt('', 'All domains') + T.DOMAINS.map(function (d) { return opt(d.code, d.name); }).join('');
-    $('#fApproach').innerHTML = opt('', 'All') + T.APPROACHES.map(function (a) { return opt(a.code, T.approachLabel(a.code)); }).join('');
     procedureList('');
   }
 
@@ -49,12 +48,15 @@
     var fac = A.countBy(S.all(), function (e) { return e.facility; }).filter(function (x) { return x.key !== '(blank)'; }).map(function (x) { return x.key; });
     var cur = $('#fFacility').value;
     $('#fFacility').innerHTML = opt('', 'All') + fac.map(function (f) { return opt(f, f, f === cur); }).join('');
-    $('#dlFacility').innerHTML = fac.map(function (f) { return '<option value="' + esc(f) + '">'; }).join('');
+    var hosp = String(state.settings.hospitals || '').split(/\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+    fac.forEach(function (f) { if (hosp.indexOf(f) === -1) hosp.push(f); });
+    var ff = $('#entryForm').facility, curF = ff.value;
+    ff.innerHTML = opt('', '— select hospital —') + hosp.map(function (h) { return opt(h, h, h === curF); }).join('');
   }
 
   // ---------- filters ----------
   function filters() {
-    return { from: $('#fFrom').value, to: $('#fTo').value, facility: $('#fFacility').value, role: $('#fRole').value, domain: $('#fDomain').value, approach: $('#fApproach').value };
+    return { from: $('#fFrom').value, to: $('#fTo').value, facility: $('#fFacility').value, role: $('#fRole').value, domain: $('#fDomain').value };
   }
   function filtered() { return A.applyFilter(S.all(), filters()); }
 
@@ -87,7 +89,7 @@
   function renderDashboard() {
     var list = filtered(), o = A.overview(list);
     var k = [
-      ['Total logged', o.total], ['Performed', o.performed], ['Supervised trainee', o.supervised], ['Assisted', o.assisted],
+      ['Total logged', o.total], ['Performed', o.performed], ['Supervise trainee (S)', o.supervised], ['Assisted', o.assisted],
       ['Major / complex', o.majorPlus], ['Emergency', o.emergency], ['Domains covered', o.domains + ' / ' + T.DOMAINS.length],
       ['Median duration', o.medianDuration == null ? '—' : o.medianDuration + ' min']
     ];
@@ -97,15 +99,14 @@
     var f = filters();
     C.timeSeries($('#chTime'), A.series(list, state.tsPeriod, { from: f.from || undefined, to: f.to || undefined }), { unit: state.tsPeriod, aria: 'cases over time' });
 
-    var ct = A.crossTab(list, function (e) { return T.domainName(e.domain); }, function (e) { return T.roleGroup(e.role); }, ['Performed', 'Supervised', 'Assisted', 'Observed']);
+    var ct = A.crossTab(A.explode(list), function (e) { return T.domainName(e.domain); }, function (e) { return T.roleGroup(e.role); }, ['Performed', 'Supervised', 'Assisted', 'Observed']);
     C.stacked($('#chDomain'), ct.rows.map(function (r) { return { label: r.key, parts: r.cells }; }), ct.cols, { aria: 'domain by role' });
 
-    C.hbar($('#chApproach'), A.countBy(list, function (e) { return T.approachLabel(e.approach); }).map(function (x) { return { label: x.key, value: x.count }; }), { labelWidth: 170, color: 'var(--c2)' });
     C.hbar($('#chComplexity'), A.countBy(list, function (e) { return T.complexityLabel(e.complexity) || '(not graded)'; }).map(function (x) { return { label: x.key, value: x.count }; }), { labelWidth: 170, color: 'var(--c4)' });
     C.hbar($('#chTopProc'), A.countBy(list, function (e) { return e.procedure; }).slice(0, 15).map(function (x) { return { label: x.key, value: x.count }; }), { labelWidth: 290 });
 
     // heatmap domain x year
-    var hm = A.crossTab(list, function (e) { return T.domainName(e.domain); }, function (e) { return e.date.slice(0, 4); });
+    var hm = A.crossTab(A.explode(list), function (e) { return T.domainName(e.domain); }, function (e) { return e.date.slice(0, 4); });
     var maxCell = 0; hm.rows.forEach(function (r) { r.cells.forEach(function (c) { if (c > maxCell) maxCell = c; }); });
     $('#heatmap').innerHTML = hm.rows.length ? '<table class="tbl heat"><thead><tr><th>Domain</th>' + hm.cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '<th>Total</th></tr></thead><tbody>' +
       hm.rows.map(function (r) { return '<tr><td>' + esc(r.key) + '</td>' + r.cells.map(function (c) { var a = maxCell ? c / maxCell : 0; return '<td style="--a:' + a.toFixed(3) + '" class="hc">' + (c || '') + '</td>'; }).join('') + '<td><b>' + r.total + '</b></td></tr>'; }).join('') +
@@ -113,7 +114,7 @@
 
     // trends (ignores the From filter by design — uses a fixed 24-month window)
     var ref = f.to || today();
-    var base = A.applyFilter(S.all(), { facility: f.facility, role: f.role, approach: f.approach, domain: f.domain });
+    var base = A.applyFilter(S.all(), { facility: f.facility, role: f.role, domain: f.domain });
     var tr = A.domainTrends(base, ref, 12);
     $('#trendNote').textContent = '(window ends ' + ref + ')';
     $('#trends').innerHTML = tr.length ? '<table class="tbl"><thead><tr><th>Domain</th><th>Prior 12 m</th><th>Last 12 m</th><th>Change</th><th>Slope (cases/mo²)</th><th>24-month shape</th><th>Read-out</th></tr></thead><tbody>' +
@@ -130,27 +131,37 @@
   }
 
   // ---------- entry form ----------
+  function selectedDomains(f) { return Array.prototype.filter.call(f.domain.options, function (o) { return o.selected; }).map(function (o) { return o.value; }); }
+  function setDomains(f, list) { Array.prototype.forEach.call(f.domain.options, function (o) { o.selected = list.indexOf(o.value) !== -1; }); }
+  function setFacility(f, v) {
+    if (v && !Array.prototype.some.call(f.facility.options, function (o) { return o.value === v; })) f.facility.insertAdjacentHTML('beforeend', opt(v, v));
+    f.facility.value = v || '';
+  }
   function formData() {
     var f = $('#entryForm'), raw = {};
     IO.FIELDS.forEach(function (k) { if (f[k]) raw[k] = f[k].value; });
+    raw.domain = selectedDomains(f).join(';');
     return raw;
   }
   function setForm(e) {
     var f = $('#entryForm');
-    IO.FIELDS.forEach(function (k) { if (f[k]) f[k].value = e[k] == null ? '' : e[k]; });
-    procedureList(f.domain.value);
+    IO.FIELDS.forEach(function (k) { if (f[k] && k !== 'domain' && k !== 'facility') f[k].value = e[k] == null ? '' : e[k]; });
+    setDomains(f, T.domainList(e.domain)); setFacility(f, e.facility);
+    procedureList(selectedDomains(f)[0] || '');
   }
   function resetForm(keep) {
     var f = $('#entryForm'), kept = {};
-    if (keep) ['date', 'facility', 'setting', 'urgency', 'domain', 'role', 'anaesthesia', 'supervisorTrainee'].forEach(function (k) { kept[k] = f[k].value; });
+    var keptDomains = keep ? selectedDomains(f) : [];
+    if (keep) ['date', 'facility', 'setting', 'urgency', 'role', 'anaesthesia', 'supervisorTrainee'].forEach(function (k) { kept[k] = f[k].value; });
     f.reset();
     f.id.value = '';
     f.date.value = kept.date || today();
-    f.facility.value = kept.facility || state.settings.defaultFacility || '';
+    setFacility(f, kept.facility || state.settings.defaultFacility || '');
     f.complication.value = 'UNK';
-    Object.keys(kept).forEach(function (k) { f[k].value = kept[k]; });
+    Object.keys(kept).forEach(function (k) { if (k !== 'facility') f[k].value = kept[k]; });
+    setDomains(f, keptDomains);
     $('#formTitle').textContent = 'New log entry';
-    procedureList(f.domain.value);
+    procedureList(keptDomains[0] || '');
   }
 
   function saveEntry(keep) {
@@ -186,7 +197,7 @@
     $('#pageInfo').textContent = 'Page ' + (state.page + 1) + ' / ' + pages;
     $('#recTable tbody').innerHTML = slice.map(function (e) {
       return '<tr><td class="nowrap">' + esc(e.date) + '</td><td>' + esc(e.patientName || e.patientRef || '') + (e.patientId ? '<br><span class="muted small">' + esc(e.patientId) + '</span>' : '') +
-        '</td><td title="' + esc(e.registry || '') + '">' + esc(e.procedure) + (e.diagnosis ? '<br><span class="muted small">' + esc(e.diagnosis) + '</span>' : '') + '</td><td>' + esc(T.domainName(e.domain)) +
+        '</td><td title="' + esc(e.notes || '') + '">' + esc(e.procedure) + (e.diagnosis ? '<br><span class="muted small">' + esc(e.diagnosis) + '</span>' : '') + '</td><td>' + esc(T.domainNames(e.domain)) +
         '</td><td>' + esc(T.complexityLabel(e.complexity)) + '</td><td title="' + esc(T.roleLabel(e.role)) + '">' + esc(e.role) + '</td><td>' + esc(e.urgency) + '</td><td>' + esc(A.remarkText(e)) +
         '</td><td class="nowrap"><button class="ghost sm" data-edit="' + esc(e.id) + '">Edit</button><button class="ghost sm" data-del="' + esc(e.id) + '">Delete</button></td></tr>';
     }).join('') || '<tr><td colspan="9" class="empty">No records match.</td></tr>';
@@ -203,7 +214,7 @@
       '<tr><td>Position</td><td>' + esc(s.position || '—') + '</td><td>Facility filter</td><td>' + esc(f.facility || 'All facilities') + '</td></tr>' +
       '<tr><td>Period</td><td>' + esc((f.from || o.first || '—') + ' to ' + (f.to || o.last || '—')) + '</td><td>Generated</td><td>' + esc(today()) + '</td></tr></table>' +
       '<p class="small">Totals: <b>' + o.total + '</b> procedures — performed ' + o.performed + ', supervised trainee ' + o.supervised + ', assisted ' + o.assisted + ', observed ' + o.observed + '. ' +
-      'Roles: P = performed independently; PS = performed under senior supervision; ST/SU = supervised a trainee (scrubbed / unscrubbed); A = assisted; O = observed. ' +
+      'Roles: P = performed; S = supervise trainee; A = assist; O = observe. A case listed under several domains appears in each of them. ' +
       'Major compl. = Clavien–Dindo ≥ III over entries with a recorded outcome.</p>';
     $('#privBody').innerHTML = sum.map(function (d) {
       var procs = all ? d.procedures : d.procedures.slice(0, 25), t = d.totals;
@@ -224,7 +235,7 @@
   function casesCsv() {
     var cols = ['date', 'patientName', 'patientId', 'mrn', 'patientRef', 'facility', 'domain', 'procedure', 'role', 'supervisorTrainee', 'diagnosis'];
     return '\uFEFF' + [cols.join(',')].concat((state.lastPrivList || []).map(function (e) {
-      return cols.map(function (k) { var c = k === 'domain' ? T.domainName(e.domain) : String(e[k] || ''); if (/^[=+\-@]/.test(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',');
+      return cols.map(function (k) { var c = k === 'domain' ? T.domainNames(e.domain) : String(e[k] || ''); if (/^[=+\-@]/.test(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',');
     })).join('\r\n');
   }
 
@@ -243,7 +254,7 @@
   // ---------- data ----------
   function renderData() {
     var s = state.settings, f = $('#settingsForm');
-    ['name', 'regNo', 'position', 'defaultFacility', 'nameVariants'].forEach(function (k) { f[k].value = s[k] || ''; });
+    ['name', 'regNo', 'position', 'defaultFacility', 'nameVariants', 'hospitals'].forEach(function (k) { f[k].value = s[k] || ''; });
     $('#backend').textContent = S.backend() + ', ' + S.all().length + ' records';
     $('#lastBackup').innerHTML = s.lastBackup ? 'Last JSON backup: <b>' + esc(s.lastBackup.slice(0, 16).replace('T', ' ')) + '</b>' : '<span class="bad">No backup exported from this browser yet.</span>';
   }
@@ -272,7 +283,7 @@
   // ---------- yearly report ----------
   function csvLine(arr) { return arr.map(function (c) { c = String(c == null ? '' : c); if (/^[=+\-@]/.test(c) && !/^-?\d/.test(c)) c = "'" + c; return /[",\n\r]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(','); }
   function coreCell(e, f) {
-    if (f === 'domain') return T.domainName(e.domain);
+    if (f === 'domain') return T.domainNames(e.domain);
     if (f === 'complexity') return T.complexityLabel(e.complexity);
     if (f === 'sex') return e.sex === 'M' ? 'M' : e.sex === 'F' ? 'F' : '';
     if (f === 'remark') return A.remarkText(e);
@@ -301,7 +312,7 @@
     if (!n) { $('#yrReport').innerHTML = html + '<p class="empty">No entries recorded for ' + esc(R.year) + ' yet. Add entries, or import the ' + esc(R.year) + ' hospital registry under Data &amp; settings.</p>'; return; }
 
     // Part A — register
-    html += '<h2>Part A — Case register ' + esc(R.year) + '</h2><p class="small muted">Role: P = performed independently · PS = performed under supervision · ST = supervised trainee (scrubbed) · SU = supervised trainee (unscrubbed) · A = assisted · O = observed.</p>' +
+    html += '<h2>Part A — Case register ' + esc(R.year) + '</h2><p class="small muted">' + ROLE_TEXT + '</p>' +
       '<div class="scroll"><table class="register"><colgroup><col style="width:3%">' +
       ['6.5', '9', '8', '3.5', '3', '9.5', '9.5', '7.5', '11', '6.5', '3.5', '5.5', '6.5', '7.5'].map(function (w) { return '<col style="width:' + w + '%">'; }).join('') +
       '</colgroup><thead><tr><th>#</th>' + IO.CORE.map(function (c) { return '<th>' + esc(c[1]) + '</th>'; }).join('') + '</tr></thead><tbody>';
@@ -319,8 +330,8 @@
 
     // Part B — summary & analysis
     html += '<section class="summary"><h2>Part B — Annual summary &amp; analysis ' + esc(R.year) + '</h2>' +
-      '<div class="kpis rpt-kpis">' + [['Total cases', n], ['Performed (P+PS)', o.performed + ' · ' + pc(o.performed)], ['Supervised trainee', o.supervised + ' · ' + pc(o.supervised)], ['Assisted', o.assisted + ' · ' + pc(o.assisted)],
-        ['Major / complex', o.majorPlus + ' · ' + pc(o.majorPlus)], ['Domains covered', o.domains + ' / ' + T.DOMAINS.length], ['Median age', R.ageMedian == null ? '—' : R.ageMedian + ' y'], ['Median duration', o.medianDuration == null ? '—' : o.medianDuration + ' min']]
+      '<div class="kpis rpt-kpis">' + [['Total cases', n], ['Performed (P)', o.performed + ' · ' + pc(o.performed)], ['Supervised trainee', o.supervised + ' · ' + pc(o.supervised)], ['Assisted', o.assisted + ' · ' + pc(o.assisted)],
+        ['Major / complex', o.majorPlus + ' · ' + pc(o.majorPlus)], ['Domains covered', o.domains + ' / ' + T.DOMAINS.length], ['Median age', R.ageMedianText], ['Median duration', o.medianDuration == null ? '—' : o.medianDuration + ' min']]
         .map(function (k) { return '<div class="kpi"><div class="kv">' + esc(k[1]) + '</div><div class="kl">' + esc(k[0]) + '</div></div>'; }).join('') + '</div>' +
       '<h3>B1. Analysis</h3><ul class="narr">' + R.narrative.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' +
       '<div class="rpt-block"><h3>B2. Monthly activity</h3><div class="grid-rpt"><div>' +
@@ -328,7 +339,8 @@
       '</div><div id="yrChart"></div></div></div>' +
       '<div class="rpt-block"><h3>B3. Case mix by domain and role</h3>' +
       tbl(['Domain', 'Performed', 'Supervised', 'Assisted', 'Observed', 'Total', '% of year'], R.domains.rows.map(function (r) { return [r.key].concat(r.cells, [r.total, pc(r.total)]); })
-        .concat([['Total'].concat(R.domains.colTotals, [n, '100%'])]), 'num') + '</div>' +
+        .concat([['Total (case–domain entries)'].concat(R.domains.colTotals, [R.domains.grand, ''])]), 'num') +
+      '<p class="small muted">A case listed under several domains is counted once in each of them, so domain totals can exceed the ' + n + ' cases' + (R.multiDomain ? ' (' + R.multiDomain + ' with more than one domain).' : '.') + '</p></div>' +
       '<div class="rpt-block"><h3>B4. Complexity, urgency, anaesthesia and patients</h3><div class="grid3">' +
       tbl(['Complexity', 'n', '%'], R.complexity.map(function (x) { return [x.key, x.count, pc(x.count)]; }), 'num') +
       tbl(['Urgency', 'n', '%'], R.urgency.map(function (x) { return [x.key, x.count, pc(x.count)]; }), 'num') +
@@ -387,20 +399,21 @@
   // ---------- events ----------
   function bind() {
     $$('.tabs button').forEach(function (b) { b.addEventListener('click', function () { if (b.dataset.tab === 'entry' && !$('#entryForm').id.value) resetForm(false); showTab(b.dataset.tab); }); });
-    ['#fFrom', '#fTo', '#fFacility', '#fRole', '#fDomain', '#fApproach'].forEach(function (s) { $(s).addEventListener('change', function () { if (s === '#fFrom' || s === '#fTo') $('#fQuick').value = ''; state.page = 0; render(); }); });
+    ['#fFrom', '#fTo', '#fFacility', '#fRole', '#fDomain'].forEach(function (s) { $(s).addEventListener('change', function () { if (s === '#fFrom' || s === '#fTo') $('#fQuick').value = ''; state.page = 0; render(); }); });
     $('#fQuick').addEventListener('change', function () { quick(this.value); state.page = 0; render(); });
-    $('#fReset').addEventListener('click', function () { ['#fFrom', '#fTo', '#fQuick', '#fFacility', '#fRole', '#fDomain', '#fApproach'].forEach(function (s) { $(s).value = ''; }); render(); });
+    $('#fReset').addEventListener('click', function () { ['#fFrom', '#fTo', '#fQuick', '#fFacility', '#fRole', '#fDomain'].forEach(function (s) { $(s).value = ''; }); render(); });
     $$('#tsPeriod button').forEach(function (b) { b.addEventListener('click', function () { state.tsPeriod = b.dataset.p; $$('#tsPeriod button').forEach(function (x) { x.classList.toggle('active', x === b); }); renderDashboard(); }); });
 
     var f = $('#entryForm');
     f.addEventListener('submit', function (ev) { ev.preventDefault(); saveEntry(false); });
+    f.patientName.addEventListener('input', function () { var p = this.selectionStart; this.value = this.value.toUpperCase(); try { this.setSelectionRange(p, p); } catch (err) { /* ignore */ } });
     $('#saveAnother').addEventListener('click', function () { if (f.reportValidity()) saveEntry(true); });
     $('#cancelEdit').addEventListener('click', function () { resetForm(false); });
-    f.domain.addEventListener('change', function () { procedureList(f.domain.value); });
+    f.domain.addEventListener('change', function () { procedureList(selectedDomains(f)[0] || ''); });
     f.procedure.addEventListener('change', function () {
       var k = T.findProcedure(f.procedure.value); if (!k) return;
-      if (!f.domain.value) f.domain.value = k.domain;
-      f.approach.value = k.approach; f.complexity.value = String(k.complexity);
+      if (!selectedDomains(f).length) setDomains(f, [k.domain]);
+      f.complexity.value = String(k.complexity);
     });
 
     $('#search').addEventListener('input', function () { state.page = 0; renderRecords(); });
@@ -430,7 +443,8 @@
 
     $('#settingsForm').addEventListener('submit', function (ev) {
       ev.preventDefault(); var sf = ev.target;
-      ['name', 'regNo', 'position', 'defaultFacility', 'nameVariants'].forEach(function (k) { state.settings[k] = sf[k].value.trim(); });
+      ['name', 'regNo', 'position', 'defaultFacility', 'nameVariants', 'hospitals'].forEach(function (k) { state.settings[k] = sf[k].value.trim(); });
+      refreshFacilities();
       S.saveSettings(state.settings); updateOwner(); flash($('#setMsg'), 'Saved.');
     });
     $('#exportJson').addEventListener('click', function () {

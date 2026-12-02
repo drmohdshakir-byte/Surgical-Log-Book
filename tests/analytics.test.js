@@ -11,7 +11,7 @@ var fs = require('fs'), path = require('path');
 var passed = 0;
 function test(name, fn) { try { fn(); passed++; console.log('  ✓ ' + name); } catch (e) { console.error('  ✗ ' + name + '\n    ' + e.message); process.exitCode = 1; } }
 
-function e(o) { return IO.normalise(Object.assign({ date: '2025-01-15', domain: 'HAND', procedure: 'Carpal tunnel release', role: 'P', approach: 'INV' }, o)); }
+function e(o) { return IO.normalise(Object.assign({ date: '2025-01-15', domain: 'HAND', procedure: 'Carpal tunnel release', role: 'P' }, o)); }
 
 console.log('io');
 test('parseDate handles DD/MM/YYYY and ISO', function () {
@@ -25,13 +25,29 @@ test('validate rejects impossible dates and unknown codes', function () {
   assert.ok(IO.validate(e({ role: 'X' })).length);
   assert.deepStrictEqual(IO.validate(e({})), []);
 });
-test('normalise fills domain/approach/complexity from known procedure', function () {
-  var x = IO.normalise({ date: '2024-01-01', procedure: 'free alt flap', role: 'P' });
-  assert.strictEqual(x.domain, 'MICRO'); assert.strictEqual(x.approach, 'INV'); assert.strictEqual(x.complexity, '4');
+test('normalise fills domain/complexity from known procedure; approach no longer kept', function () {
+  var x = IO.normalise({ date: '2024-01-01', procedure: 'free alt flap', role: 'P', approach: 'INV' });
+  assert.strictEqual(x.domain, 'MICRO'); assert.strictEqual(x.complexity, '4'); assert.strictEqual(x.approach, undefined);
 });
-test('normalise maps role/approach labels to codes', function () {
-  var x = IO.normalise({ date: '2024-01-01', procedure: 'Liposuction', role: 'assisted', approach: 'Minimally invasive (percutaneous, endoscopic, injection, cannula)' });
-  assert.strictEqual(x.role, 'A'); assert.strictEqual(x.approach, 'MIN');
+test('roles: P/S/A/O, legacy PS→P, ST/SU→S, labels and form text', function () {
+  assert.deepStrictEqual(['PS', 'ST', 'SU', 'assisted', 'Observe', 'S — Supervise trainee', 'P'].map(IO.roleCode), ['P', 'S', 'S', 'A', 'O', 'S', 'P']);
+  assert.ok(IO.validate(e({ role: 'ST' })).length === 0, 'legacy ST accepted (mapped to S)');
+  assert.ok(IO.validate(e({ role: 'X' })).length);
+});
+test('name forced to capitals, symbols kept', function () { assert.strictEqual(e({ patientName: 'ali bin abu @ ah meng / b.o' }).patientName, 'ALI BIN ABU @ AH MENG / B.O'); });
+test('age in years, months, weeks, days', function () {
+  assert.strictEqual(IO.parseAge('45').years, 45); assert.strictEqual(IO.parseAge('8 months').text, '8m');
+  assert.ok(Math.abs(IO.parseAge('1y 6m').years - 1.5) < 1e-9); assert.strictEqual(IO.parseAge('12d').text, '12d');
+  assert.strictEqual(IO.parseAge('abc'), null);
+  assert.ok(IO.validate(e({ age: 'abc' })).length); assert.deepStrictEqual(IO.validate(e({ age: '3w' })), []);
+});
+test('multiple domains stored as codes; old "Trunk, perineum…" name still recognised', function () {
+  assert.strictEqual(e({ domain: 'Cleft & craniofacial, Head & neck reconstruction' }).domain, 'CRANIO;HN');
+  assert.strictEqual(e({ domain: 'Trunk, perineum & pressure injury' }).domain, 'TRUNK');
+  assert.ok(IO.validate(e({ domain: 'HAND;NOPE' })).length);
+});
+test('date check works in any time zone (UTC+8 bug fixed)', function () {
+  assert.strictEqual(IO.validDate('2026-11-27'), true); assert.strictEqual(IO.validDate('2026-02-29'), false); assert.strictEqual(IO.validDate('2028-02-29'), true);
 });
 test('CSV round-trip preserves commas, quotes and newlines', function () {
   var src = [e({ notes: 'line1\nline2, "quoted"', diagnosis: 'a,b' })];
@@ -61,20 +77,20 @@ test('patient identifiers survive CSV round-trip and are searchable', function (
   assert.strictEqual(A.applyFilter([back], { text: 'h123' }).length, 1);
 });
 test('JSON round-trip', function () {
-  var src = [e({}), e({ role: 'ST' })];
+  var src = [e({}), e({ role: 'S' })];
   var back = IO.fromJSON(IO.toJSON(src));
-  assert.strictEqual(back.ok.length, 2); assert.strictEqual(back.ok[1].role, 'ST');
+  assert.strictEqual(back.ok.length, 2); assert.strictEqual(back.ok[1].role, 'S');
 });
 
 console.log('analytics');
 var data = [
-  e({ date: '2023-03-01', role: 'P' }), e({ date: '2023-03-20', role: 'A' }), e({ date: '2024-06-01', role: 'ST', domain: 'BURN-AC', procedure: 'Escharotomy' }),
-  e({ date: '2024-06-02', role: 'SU', complication: 'CD-IIIb' }), e({ date: '2025-01-01', role: 'PS', complication: 'NONE' })
+  e({ date: '2023-03-01', role: 'P' }), e({ date: '2023-03-20', role: 'A' }), e({ date: '2024-06-01', role: 'S', domain: 'BURN-AC', procedure: 'Escharotomy' }),
+  e({ date: '2024-06-02', role: 'S', complication: 'CD-IIIb' }), e({ date: '2025-01-01', role: 'P', complication: 'NONE' })
 ];
 test('applyFilter by date, role group and text', function () {
   assert.strictEqual(A.applyFilter(data, { from: '2024-01-01' }).length, 3);
   assert.strictEqual(A.applyFilter(data, { role: 'group:Supervised' }).length, 2);
-  assert.strictEqual(A.applyFilter(data, { role: 'P' }).length, 1);
+  assert.strictEqual(A.applyFilter(data, { role: 'P' }).length, 2);
   assert.strictEqual(A.applyFilter(data, { text: 'eschar' }).length, 1);
 });
 test('series fills empty months and accumulates', function () {
@@ -92,7 +108,7 @@ test('overview counts role groups', function () {
 test('privilegingSummary splits roles and keeps last date', function () {
   var p = A.privilegingSummary(data), hand = p.filter(function (d) { return d.domain === 'HAND'; })[0];
   var ctr = hand.procedures[0];
-  assert.strictEqual(ctr.total, 4); assert.strictEqual(ctr.P, 1); assert.strictEqual(ctr.PS, 1); assert.strictEqual(ctr.A, 1); assert.strictEqual(ctr.SU, 1);
+  assert.strictEqual(ctr.total, 4); assert.strictEqual(ctr.P, 2); assert.strictEqual(ctr.A, 1); assert.strictEqual(ctr.S, 1);
   assert.strictEqual(ctr.performed, 2); assert.strictEqual(ctr.last, '2025-01-01');
   assert.strictEqual(ctr.complications, 1); assert.strictEqual(ctr.known, 2);
 });
@@ -131,12 +147,21 @@ test('every taxonomy procedure has valid defaults', function () {
 
 
 console.log('registry & yearly report');
-test('legacy "Registry:" in additional and outcome migrate to registry/remark', function () {
+test('registry wording (old column or old "Registry:" text) moves into Notes; outcome → remark', function () {
   var x = IO.normalise({ date: '2026-01-02', procedure: 'Free ALT flap', role: 'P', additional: 'Registry: FREE ALT FLAP TO CHEEK', outcome: 'flap survived' });
-  assert.strictEqual(x.registry, 'FREE ALT FLAP TO CHEEK'); assert.strictEqual(x.additional, ''); assert.strictEqual(x.remark, 'flap survived');
+  assert.strictEqual(x.registry, undefined); assert.strictEqual(x.additional, ''); assert.strictEqual(x.remark, 'flap survived');
+  assert.ok(/Registry wording: FREE ALT FLAP TO CHEEK/.test(x.notes));
+  var y = IO.normalise({ date: '2026-01-02', procedure: 'Free ALT flap', role: 'P', registry: 'X FLAP', notes: 'n1' }); assert.strictEqual(y.notes, 'n1 Registry wording: X FLAP');
+});
+test('multi-domain case is counted in each domain table, once in totals', function () {
+  var list = [e({ domain: 'CRANIO;HN', procedure: 'Cleft lip repair' }), e({ domain: 'HN', procedure: 'Local facial flap' })];
+  var r = A.yearReport(list, 2025);
+  assert.strictEqual(r.overview.total, 2); assert.strictEqual(r.domains.grand, 3); assert.strictEqual(r.multiDomain, 1);
+  assert.strictEqual(A.applyFilter(list, { domain: 'CRANIO' }).length, 1);
+  assert.strictEqual(A.privilegingSummary(list).filter(function (d) { return d.domain === 'HN'; })[0].totals.total, 2);
 });
 test('core columns are the owner\'s 14 fields in order', function () {
-  assert.deepStrictEqual(IO.CORE.map(function (c) { return c[0]; }), ['date', 'patientName', 'patientId', 'age', 'sex', 'diagnosis', 'procedure', 'domain', 'registry', 'complexity', 'role', 'urgency', 'anaesthesia', 'remark']);
+  assert.deepStrictEqual(IO.CORE.map(function (c) { return c[0]; }), ['date', 'patientName', 'patientId', 'mrn', 'age', 'sex', 'diagnosis', 'procedure', 'domain', 'complexity', 'role', 'urgency', 'anaesthesia', 'remark']);
   assert.deepStrictEqual(IO.FIELDS.slice(1, 15), IO.CORE.map(function (c) { return c[0]; }));
 });
 test('CSV import accepts report headings (e.g. "NRIC / ID")', function () {
@@ -185,9 +210,9 @@ test('registryToEntries: name match in doctor columns only, role mapping, identi
   assert.strictEqual(res.entries.length, 2, 'patient-name match must not count');
   var a = res.entries[0], b = res.entries[1];
   assert.strictEqual(a.id, 'reg2026-1'); assert.strictEqual(a.role, 'P'); assert.strictEqual(a.patientName, 'PATIENT ONE'); assert.strictEqual(a.patientId, '900101-01-1111');
-  assert.strictEqual(a.mrn, 'H1'); assert.strictEqual(a.durationMin, '180'); assert.strictEqual(a.anaesthesia, 'GA'); assert.strictEqual(a.registry, 'LEFT LIP REPAIR');
+  assert.strictEqual(a.mrn, 'H1'); assert.strictEqual(a.durationMin, '180'); assert.strictEqual(a.anaesthesia, 'GA'); assert.ok(/Registry wording: LEFT LIP REPAIR/.test(a.notes));
   assert.strictEqual(a.domain, 'CRANIO'); assert.strictEqual(a.complication, 'UNK'); assert.strictEqual(a.urgency, ''); assert.strictEqual(a.age, '36');
-  assert.strictEqual(b.role, 'ST'); assert.strictEqual(b.facility, 'Hospital Kulai'); assert.strictEqual(b.sex, 'F');
+  assert.strictEqual(b.role, 'S'); assert.strictEqual(b.facility, 'Hospital Kulai'); assert.strictEqual(b.sex, 'F');
   res.entries.map(IO.normalise).forEach(function (x) { assert.deepStrictEqual(IO.validate(x), []); });
   assert.throws(function () { R.registryToEntries(rows, ''); });
 });

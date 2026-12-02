@@ -19,14 +19,14 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
 (function (root) {
   'use strict';
 
+  // Owner's role scheme (2026-12): four roles. Older codes are mapped on import (LEGACY_ROLES).
   var ROLES = [
-    { code: 'P',  label: 'Performed — independent (primary operator)', group: 'Performed' },
-    { code: 'PS', label: 'Performed — with senior supervision',        group: 'Performed' },
-    { code: 'ST', label: 'Supervised trainee — scrubbed',               group: 'Supervised' },
-    { code: 'SU', label: 'Supervised trainee — unscrubbed / available', group: 'Supervised' },
-    { code: 'A',  label: 'Assisted',                                    group: 'Assisted' },
-    { code: 'O',  label: 'Observed',                                    group: 'Observed' }
+    { code: 'P', label: 'Performed',         group: 'Performed' },
+    { code: 'S', label: 'Supervise trainee', group: 'Supervised' },
+    { code: 'A', label: 'Assist',            group: 'Assisted' },
+    { code: 'O', label: 'Observe',           group: 'Observed' }
   ];
+  var LEGACY_ROLES = { PS: 'P', ST: 'S', SU: 'S' };
 
   var APPROACHES = [
     { code: 'INV', label: 'Invasive (open surgery)' },
@@ -134,7 +134,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
       ['Reverse sural flap', 'INV', 3], ['Open fracture debridement (orthoplastic)', 'INV', 3],
       ['Local perforator flap — lower limb', 'INV', 3], ['Split-thickness skin graft — lower limb', 'INV', 2]
     ]},
-    { code: 'TRUNK', name: 'Trunk, perineum & pressure injury', procedures: [
+    { code: 'TRUNK', name: 'Trunk / perineum / pressure injury', procedures: [
       ['Pressure injury debridement and flap closure', 'INV', 3], ['Abdominal wall reconstruction', 'INV', 4],
       ['Component separation', 'INV', 4], ['Perineal / pelvic reconstruction', 'INV', 4],
       ['Pilonidal sinus excision and flap', 'INV', 2], ['Hidradenitis excision and reconstruction', 'INV', 3],
@@ -174,6 +174,11 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     return null;
   }
   function domainName(code) { var d = domainByCode(code); return d ? d.name : (code || 'Unassigned'); }
+  // Old names still recognised (a comma in a name clashes with multi-domain lists)
+  var DOMAIN_ALIASES = { 'trunk, perineum & pressure injury': 'TRUNK' };
+  // A case may have several domains, stored as codes joined by ';'
+  function domainList(v) { return String(v || '').split(';').map(function (x) { return x.trim(); }).filter(Boolean); }
+  function domainNames(v) { return domainList(v).map(domainName).join(', '); }
   function roleLabel(code) { for (var i = 0; i < ROLES.length; i++) if (ROLES[i].code === code) return ROLES[i].label; return code || ''; }
   function roleGroup(code) { for (var i = 0; i < ROLES.length; i++) if (ROLES[i].code === code) return ROLES[i].group; return 'Unknown'; }
   function approachLabel(code) { for (var i = 0; i < APPROACHES.length; i++) if (APPROACHES[i].code === code) return APPROACHES[i].label.split(' (')[0]; return code || ''; }
@@ -190,7 +195,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
   var api = {
     ROLES: ROLES, APPROACHES: APPROACHES, COMPLEXITY: COMPLEXITY, URGENCY: URGENCY,
     ANAESTHESIA: ANAESTHESIA, SETTINGS: SETTINGS, COMPLICATIONS: COMPLICATIONS, DOMAINS: DOMAINS,
-    domainByCode: domainByCode, domainName: domainName, roleLabel: roleLabel, roleGroup: roleGroup,
+    domainByCode: domainByCode, domainName: domainName, domainList: domainList, domainNames: domainNames, DOMAIN_ALIASES: DOMAIN_ALIASES, LEGACY_ROLES: LEGACY_ROLES, roleLabel: roleLabel, roleGroup: roleGroup,
     approachLabel: approachLabel, complexityLabel: complexityLabel, findProcedure: findProcedure
   };
 
@@ -208,8 +213,32 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
   'use strict';
   var T = (root.SLB && root.SLB.taxonomy) || (typeof require !== 'undefined' ? require('./taxonomy.js') : null);
 
-  var PERFORMED = { P: 1, PS: 1 };
-  var SUPERVISED = { ST: 1, SU: 1 };
+  var PERFORMED = { P: 1 };
+  var SUPERVISED = { S: 1 };
+  var ROLE_CODES = ['P', 'S', 'A', 'O'];
+
+  // A case may list several domains (codes joined by ';'). For per-domain tables the case is counted
+  // once in each of its domains; totals of such tables can therefore exceed the number of cases.
+  function domainsOf(e) { var d = T.domainList(e.domain); return d.length ? d : ['OTHER']; }
+  function explode(list) {
+    var out = [];
+    list.forEach(function (e) {
+      var ds = domainsOf(e);
+      if (ds.length === 1 && e.domain === ds[0]) { out.push(e); return; }
+      ds.forEach(function (d) { var c = Object.assign({}, e); c.domain = d; out.push(c); });
+    });
+    return out;
+  }
+  function ageYrs(v) {
+    var IO = (root.SLB && root.SLB.io) || (typeof require !== 'undefined' ? require('./io.js') : null);
+    return IO.ageYears(v);
+  }
+  function fmtAge(y) {
+    if (y === null || y === undefined) return '—';
+    if (y < 1 / 12) return Math.round(y * 365.25) + ' days';
+    if (y < 1) return Math.round(y * 12) + ' months';
+    return (Math.round(y * 10) / 10) + ' years';
+  }
   var MAJOR_COMPLICATION = { 'CD-IIIa': 1, 'CD-IIIb': 1, 'CD-IVa': 1, 'CD-IVb': 1, 'CD-V': 1 };
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -240,8 +269,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
       if (f.from && e.date < f.from) return false;
       if (f.to && e.date > f.to) return false;
       if (f.facility && e.facility !== f.facility) return false;
-      if (f.domain && e.domain !== f.domain) return false;
-      if (f.approach && e.approach !== f.approach) return false;
+      if (f.domain && T.domainList(e.domain).indexOf(f.domain) === -1) return false;
       if (f.urgency && e.urgency !== f.urgency) return false;
       if (f.role) {
         if (f.role.indexOf('group:') === 0) { if (T.roleGroup(e.role) !== f.role.slice(6)) return false; }
@@ -320,6 +348,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     windowMonths = windowMonths || 12;
     var endYm = ym(refDate), startCur = addMonths(endYm, -windowMonths + 1), startPrev = addMonths(endYm, -2 * windowMonths + 1);
     var months = monthsBetween(startPrev, endYm);
+    entries = explode(entries);
     var byDomain = {};
     entries.forEach(function (e) {
       var k = ym(e.date); if (k < startPrev || k > endYm) return;
@@ -343,6 +372,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
 
   function complicationSummary(entries) {
     var groups = {};
+    entries = explode(entries);
     entries.forEach(function (e) {
       var d = e.domain || 'OTHER'; groups[d] = groups[d] || { n: 0, known: 0, any: 0, major: 0 };
       var g = groups[d]; g.n++;
@@ -365,11 +395,11 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
    */
   function privilegingSummary(entries, opts) {
     opts = opts || {};
-    var list = applyFilter(entries, { from: opts.from, to: opts.to });
+    var list = explode(applyFilter(entries, { from: opts.from, to: opts.to }));
     var dom = {};
     list.forEach(function (e) {
       var d = e.domain || 'OTHER', p = (e.procedure || '(unspecified)').trim();
-      dom[d] = dom[d] || {}; var r = dom[d][p] = dom[d][p] || { procedure: p, P: 0, PS: 0, ST: 0, SU: 0, A: 0, O: 0, total: 0, last: '', complications: 0, known: 0 };
+      dom[d] = dom[d] || {}; var r = dom[d][p] = dom[d][p] || { procedure: p, P: 0, S: 0, A: 0, O: 0, total: 0, last: '', complications: 0, known: 0 };
       if (r[e.role] !== undefined) r[e.role]++;
       r.total++;
       if (e.date > r.last) r.last = e.date;
@@ -378,13 +408,13 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     return Object.keys(dom).map(function (d) {
       var procs = Object.keys(dom[d]).map(function (k) {
         var r = dom[d][k];
-        r.performed = r.P + r.PS; r.supervised = r.ST + r.SU;
+        r.performed = r.P; r.supervised = r.S;
         return r;
       }).sort(function (a, b) { return b.total - a.total; });
       var tot = procs.reduce(function (acc, r) {
-        acc.P += r.P; acc.PS += r.PS; acc.ST += r.ST; acc.SU += r.SU; acc.A += r.A; acc.O += r.O; acc.total += r.total; return acc;
-      }, { P: 0, PS: 0, ST: 0, SU: 0, A: 0, O: 0, total: 0 });
-      tot.performed = tot.P + tot.PS; tot.supervised = tot.ST + tot.SU;
+        acc.P += r.P; acc.S += r.S; acc.A += r.A; acc.O += r.O; acc.total += r.total; return acc;
+      }, { P: 0, S: 0, A: 0, O: 0, total: 0 });
+      tot.performed = tot.P; tot.supervised = tot.S;
       return { domain: d, name: T.domainName(d), procedures: procs, totals: tot };
     }).sort(function (a, b) { return b.totals.total - a.totals.total; });
   }
@@ -403,7 +433,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
       total: entries.length,
       first: dates[0] || null, last: dates[dates.length - 1] || null,
       performed: g('Performed'), supervised: g('Supervised'), assisted: g('Assisted'), observed: g('Observed'),
-      domains: countBy(entries, function (e) { return e.domain; }).length,
+      domains: countBy(explode(entries), function (e) { return e.domain; }).length,
       facilities: countBy(entries, function (e) { return e.facility; }).filter(function (x) { return x.key !== '(blank)'; }).length,
       emergency: entries.filter(function (e) { return e.urgency === 'Emergency'; }).length,
       majorPlus: entries.filter(function (e) { return Number(e.complexity) >= 3; }).length,
@@ -426,12 +456,11 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
       var t = d.totals;
       lines.push('  • ' + d.name + ': ' + t.performed + ' / ' + t.supervised + ' / ' + t.A + ' / ' + t.total);
       d.procedures.slice(0, opts.topPerDomain || 5).forEach(function (p) {
-        lines.push('      – ' + p.procedure + ': ' + p.total + ' (P ' + p.P + ', PS ' + p.PS + ', S ' + p.supervised + ', A ' + p.A + ')');
+        lines.push('      – ' + p.procedure + ': ' + p.total + ' (P ' + p.P + ', S ' + p.S + ', A ' + p.A + (p.O ? ', O ' + p.O : '') + ')');
       });
     });
-    var ap = countBy(list, function (e) { return T.approachLabel(e.approach); });
     lines.push('');
-    lines.push('By approach: ' + ap.map(function (x) { return x.key + ' ' + x.count; }).join('; '));
+    lines.push('A case listed under several domains is counted in each of them.');
     lines.push('');
     lines.push('Source: personal electronic surgical log book; counts are self-reported and should be verified against hospital operating records where required.');
     return lines.join('\n');
@@ -482,14 +511,14 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
       return row;
     });
 
-    var domains = crossTab(list, function (e) { return T.domainName(e.domain); }, function (e) { return T.roleGroup(e.role); }, ROLE_GROUPS);
+    var domains = crossTab(explode(list), function (e) { return T.domainName(e.domain); }, function (e) { return T.roleGroup(e.role); }, ROLE_GROUPS);
     // keep all four role columns even when a group is absent
     domains.cols.length !== ROLE_GROUPS.length && (function () {
       var rows = domains.rows.map(function (r) {
         var cells = ROLE_GROUPS.map(function (g) { var i = domains.cols.indexOf(g); return i === -1 ? 0 : r.cells[i]; });
         return { key: r.key, cells: cells, total: r.total };
       });
-      domains = { cols: ROLE_GROUPS.slice(), rows: rows, colTotals: ROLE_GROUPS.map(function (_, i) { return rows.reduce(function (s, r) { return s + r.cells[i]; }, 0); }), grand: n };
+      domains = { cols: ROLE_GROUPS.slice(), rows: rows, colTotals: ROLE_GROUPS.map(function (_, i) { return rows.reduce(function (s, r) { return s + r.cells[i]; }, 0); }), grand: rows.reduce(function (s, r) { return s + r.total; }, 0) };
     })();
 
     var complexity = T.COMPLEXITY.map(function (c) { return { key: c.label, count: list.filter(function (e) { return Number(e.complexity) === c.code; }).length }; });
@@ -499,9 +528,9 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     var urgency = countBy(list, function (e) { return e.urgency || 'Not recorded'; });
     var anaesthesia = countBy(list, function (e) { return e.anaesthesia || 'Not recorded'; });
     var sex = countBy(list, function (e) { return e.sex === 'M' ? 'Male' : e.sex === 'F' ? 'Female' : 'Not recorded'; });
-    var ages = list.map(function (e) { return e.age === '' ? NaN : Number(e.age); }).filter(function (a) { return !isNaN(a); }).sort(function (a, b) { return a - b; });
-    var ageBands = [['< 1', 0, 0], ['1–12', 1, 12], ['13–17', 13, 17], ['18–39', 18, 39], ['40–59', 40, 59], ['60+', 60, 200]].map(function (b) {
-      return { key: b[0], count: ages.filter(function (a) { return a >= b[1] && a <= b[2]; }).length };
+    var ages = list.map(function (e) { var a = ageYrs(e.age); return a === null ? NaN : a; }).filter(function (a) { return !isNaN(a); }).sort(function (a, b) { return a - b; });
+    var ageBands = [['< 1', 0, 1], ['1–12', 1, 13], ['13–17', 13, 18], ['18–39', 18, 40], ['40–59', 40, 60], ['60+', 60, 1000]].map(function (b) {
+      return { key: b[0], count: ages.filter(function (a) { return a >= b[1] && a < b[2]; }).length };
     });
     var top = countBy(list, function (e) { return e.procedure; }).slice(0, 10);
 
@@ -520,8 +549,8 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
 
     var prev = null;
     if (prevList.length) {
-      var pd = {}; prevList.forEach(function (e) { var k = T.domainName(e.domain); pd[k] = (pd[k] || 0) + 1; });
-      var cd = {}; list.forEach(function (e) { var k = T.domainName(e.domain); cd[k] = (cd[k] || 0) + 1; });
+      var pd = {}; explode(prevList).forEach(function (e) { var k = T.domainName(e.domain); pd[k] = (pd[k] || 0) + 1; });
+      var cd = {}; explode(list).forEach(function (e) { var k = T.domainName(e.domain); cd[k] = (cd[k] || 0) + 1; });
       var keys = Object.keys(pd).concat(Object.keys(cd).filter(function (k) { return !pd[k]; }));
       prev = { year: prevLabel, total: prevList.length,
         domains: keys.map(function (k) { return { key: k, prev: pd[k] || 0, cur: cd[k] || 0 }; }).sort(function (a, b) { return b.cur - a.cur || b.prev - a.prev; }) };
@@ -539,7 +568,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
         text.push('Largest domain: ' + d1.key + ' with ' + d1.total + ' cases (' + pctStr(d1.total, n) + ')' + (domains.rows[1] ? ', followed by ' + domains.rows[1].key + ' (' + domains.rows[1].total + ')' : '') + '.');
       }
       text.push('Busiest month: ' + busiest.month + ' ' + year + ' (' + busiest.total + ' cases); mean ' + (n / Math.max(1, active.length)).toFixed(1) + ' cases per active month.');
-      text.push('Major or complex-major cases: ' + o.majorPlus + ' (' + pctStr(o.majorPlus, n) + ').' + (ages.length ? ' Patient age ' + ages[0] + '–' + ages[ages.length - 1] + ' years (median ' + median(ages) + ').' : ''));
+      text.push('Major or complex-major cases: ' + o.majorPlus + ' (' + pctStr(o.majorPlus, n) + ').' + (ages.length ? ' Patient age ' + fmtAge(ages[0]) + ' to ' + fmtAge(ages[ages.length - 1]) + ' (median ' + fmtAge(median(ages)) + ').' : ''));
       if (comp.known) text.push('Complication grade recorded for ' + comp.known + ' of ' + n + ' cases; Clavien–Dindo III or higher in ' + comp.major + ' (' + pctStr(comp.major, comp.known) + ', 95% CI ' + (comp.majorRate.lo * 100).toFixed(1) + '–' + (comp.majorRate.hi * 100).toFixed(1) + '%).');
       else text.push('No complication grades are recorded for this year, so no complication rate can be stated.');
       var urgNR = list.filter(function (e) { return !e.urgency; }).length;
@@ -548,7 +577,8 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     }
 
     return { year: year, label: label, months: months, entries: list, overview: o, monthly: monthly, domains: domains, complexity: complexity, urgency: urgency,
-      anaesthesia: anaesthesia, sex: sex, ageBands: ageBands, ageMedian: median(ages), top: top, complications: comp,
+      anaesthesia: anaesthesia, sex: sex, ageBands: ageBands, ageMedian: median(ages), ageMedianText: fmtAge(median(ages)),
+      multiDomain: list.filter(function (e) { return T.domainList(e.domain).length > 1; }).length, top: top, complications: comp,
       completeness: completeness, previous: prev, narrative: text };
   }
 
@@ -556,7 +586,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     applyFilter: applyFilter, countBy: countBy, series: series, crossTab: crossTab, slope: slope, wilson: wilson,
     domainTrends: domainTrends, complicationSummary: complicationSummary, privilegingSummary: privilegingSummary,
     overview: overview, cvSummary: cvSummary, median: median, monthsBetween: monthsBetween, addMonths: addMonths,
-    shiftDate: shiftDate, isoDate: isoDate, remarkText: remarkText, yearsIn: yearsIn, yearReport: yearReport, MONTHS: MONTHS, PERFORMED: PERFORMED, SUPERVISED: SUPERVISED, MAJOR_COMPLICATION: MAJOR_COMPLICATION
+    shiftDate: shiftDate, isoDate: isoDate, remarkText: remarkText, yearsIn: yearsIn, yearReport: yearReport, MONTHS: MONTHS, PERFORMED: PERFORMED, SUPERVISED: SUPERVISED, ROLE_CODES: ROLE_CODES, explode: explode, domainsOf: domainsOf, fmtAge: fmtAge, MAJOR_COMPLICATION: MAJOR_COMPLICATION
   };
   root.SLB = root.SLB || {};
   root.SLB.analytics = api;
@@ -575,21 +605,58 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
 
   // Order here = CSV column order. See docs/DATA-DICTIONARY.md
   // The first 14 (after id) are the owner's core register columns, in report order.
-  var FIELDS = ['id', 'date', 'patientName', 'patientId', 'age', 'sex', 'diagnosis', 'procedure', 'domain', 'registry',
+  var FIELDS = ['id', 'date', 'patientName', 'patientId', 'mrn', 'age', 'sex', 'diagnosis', 'procedure', 'domain',
     'complexity', 'role', 'urgency', 'anaesthesia', 'remark',
-    'complication', 'facility', 'setting', 'mrn', 'patientRef', 'icd10', 'additional', 'approach', 'supervisorTrainee',
+    'complication', 'facility', 'setting', 'patientRef', 'icd10', 'additional', 'supervisorTrainee',
     'laterality', 'durationMin', 'tbsa', 'tags', 'notes', 'createdAt', 'updatedAt'];
 
   // Core register columns (report table order) with display headings
-  var CORE = [['date', 'Date'], ['patientName', 'Name'], ['patientId', 'NRIC / ID'], ['age', 'Age'], ['sex', 'Sex'],
-    ['diagnosis', 'Diagnosis'], ['procedure', 'Procedure'], ['domain', 'Domain'], ['registry', 'Registry'],
+  var CORE = [['date', 'Date of operation'], ['patientName', 'Name'], ['patientId', 'NRIC / ID'], ['mrn', 'HRN / MRN'], ['age', 'Age'], ['sex', 'Sex'],
+    ['diagnosis', 'Diagnosis'], ['procedure', 'Procedure'], ['domain', 'Domain'],
     ['complexity', 'Complexity'], ['role', 'Role'], ['urgency', 'Urgency'], ['anaesthesia', 'Anaesthesia'],
     ['remark', 'Remark (outcome / complication)']];
 
-  // Older column names still accepted on import
-  var LEGACY = { outcome: 'outcome' };
+  // Older column names still accepted on import (registry → Notes, approach is no longer kept)
+  var LEGACY = { outcome: 'outcome', registry: 'registry', approach: 'approach', date: 'date' };
 
   var REQUIRED = ['date', 'domain', 'procedure', 'role'];
+
+  // Age: plain number = years; or with units y / m (months) / w (weeks) / d (days), e.g. "8m", "12d", "1y 3m".
+  var AGE_TOKEN = /(\d+(?:\.\d+)?)(y(?:ears?|rs?)?|m(?:o|os|ths?|onths?)?|w(?:ks?|eeks?)?|d(?:ays?)?)/g;
+  function parseAge(v) {
+    var s = clean(v).toLowerCase().replace(/\s+/g, '');
+    if (!s) return { text: '', years: null };
+    if (/^\d+(\.\d+)?$/.test(s)) return { text: s, years: Number(s) };
+    if (!new RegExp('^(?:' + AGE_TOKEN.source + ')+$').test(s)) return null;
+    var m, parts = [], years = 0, per = { y: 1, m: 1 / 12, w: 7 / 365.25, d: 1 / 365.25 };
+    AGE_TOKEN.lastIndex = 0;
+    while ((m = AGE_TOKEN.exec(s))) { var u = m[2].charAt(0); parts.push(m[1] + u); years += Number(m[1]) * per[u]; }
+    return { text: parts.join(' '), years: years };
+  }
+  function ageYears(v) { var a = parseAge(v); return a && a.years !== null ? a.years : null; }
+
+  function roleCode(v) {
+    var s = clean(v); if (!s) return '';
+    var head = s.split(/\s+[—–-]\s+/)[0].trim().toUpperCase();
+    if (T.LEGACY_ROLES[head]) return T.LEGACY_ROLES[head];
+    if (T.ROLES.some(function (r) { return r.code === head; })) return head;
+    var l = s.toLowerCase();
+    if (/^perform/.test(l)) return 'P';
+    if (/^supervis/.test(l)) return 'S';
+    if (/^assist/.test(l)) return 'A';
+    if (/^observ/.test(l)) return 'O';
+    return head;
+  }
+
+  function parseDomains(v) {
+    var s = clean(v); if (!s) return '';
+    Object.keys(T.DOMAIN_ALIASES).forEach(function (k) {
+      s = s.replace(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), T.DOMAIN_ALIASES[k]);
+    });
+    var out = [];
+    s.split(/\s*[;,]\s*/).forEach(function (p) { if (!p) return; var c = codeFrom(T.DOMAINS, p); if (out.indexOf(c) === -1) out.push(c); });
+    return out.join(';');
+  }
 
   function uuid() {
     if (root.crypto && root.crypto.randomUUID) return root.crypto.randomUUID();
@@ -608,11 +675,13 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     return '';
   }
 
+  // Calendar check done in UTC so it is correct in every time zone (UTC+8 included)
   function validDate(iso) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
-    var d = new Date(iso + 'T00:00:00');
-    return !isNaN(d) && d.toISOString().slice(0, 10) === iso;
+    var y = +iso.slice(0, 4), m = +iso.slice(5, 7), d = +iso.slice(8, 10), t = new Date(Date.UTC(y, m - 1, d));
+    return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
   }
+  function localISO(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 
   // Map free-text values from spreadsheets to codes where unambiguous.
   function codeFrom(list, v, key) {
@@ -628,20 +697,22 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
   function normalise(raw) {
     var e = {};
     FIELDS.forEach(function (f) { e[f] = clean(raw[f]); });
-    // Migrations from earlier versions
-    if (!e.registry && /^Registry:\s*/.test(e.additional)) { e.registry = e.additional.replace(/^Registry:\s*/, ''); e.additional = ''; }
+    // Migrations from earlier versions: registry wording now lives in Notes; approach is no longer kept
+    var reg = clean(raw.registry);
+    if (!reg && /^Registry:\s*/.test(e.additional)) { reg = e.additional.replace(/^Registry:\s*/, ''); e.additional = ''; }
+    if (reg && e.notes.indexOf(reg) === -1) e.notes = (e.notes ? e.notes + ' ' : '') + 'Registry wording: ' + reg;
     if (!e.remark && clean(raw.outcome)) e.remark = clean(raw.outcome);
     e.date = parseDate(e.date) || e.date;
-    e.role = String(codeFrom(T.ROLES, e.role)).toUpperCase();
-    e.approach = String(codeFrom(T.APPROACHES, e.approach)).toUpperCase();
-    e.domain = codeFrom(T.DOMAINS, e.domain);
+    e.patientName = e.patientName.toUpperCase();
+    var age = parseAge(e.age); if (age) e.age = age.text;
+    e.role = roleCode(e.role);
+    e.domain = parseDomains(e.domain);
     e.complication = e.complication ? codeFrom(T.COMPLICATIONS, e.complication) : '';
     var cx = codeFrom(T.COMPLEXITY, e.complexity); e.complexity = cx === '' ? '' : String(cx);
-    // Fill domain/approach/complexity from the taxonomy if the procedure is known and fields are blank
+    // Fill domain/complexity from the taxonomy if the procedure is known and fields are blank
     var known = T.findProcedure(e.procedure);
     if (known) {
       if (!e.domain) e.domain = known.domain;
-      if (!e.approach) e.approach = known.approach;
       if (!e.complexity) e.complexity = String(known.complexity);
     }
     if (!e.id) e.id = uuid();
@@ -655,12 +726,11 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     var errs = [];
     REQUIRED.forEach(function (f) { if (!e[f]) errs.push(f + ' is required'); });
     if (e.date && !validDate(e.date)) errs.push('date "' + e.date + '" is not a valid date (use YYYY-MM-DD or DD/MM/YYYY)');
-    if (e.date && validDate(e.date) && e.date > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) errs.push('date is in the future');
-    if (e.role && !T.ROLES.some(function (r) { return r.code === e.role; })) errs.push('role "' + e.role + '" not recognised (use P, PS, ST, SU, A, O)');
-    if (e.approach && !T.APPROACHES.some(function (r) { return r.code === e.approach; })) errs.push('approach "' + e.approach + '" not recognised (use INV, MIN, NON)');
-    if (e.domain && !T.domainByCode(e.domain)) errs.push('domain "' + e.domain + '" not recognised');
+    if (e.date && validDate(e.date) && e.date > localISO(new Date(Date.now() + 864e5))) errs.push('date is in the future');
+    if (e.role && !T.ROLES.some(function (r) { return r.code === e.role; })) errs.push('role "' + e.role + '" not recognised (use P, S, A, O)');
+    T.domainList(e.domain).forEach(function (d) { if (!T.domainByCode(d)) errs.push('domain "' + d + '" not recognised'); });
     if (e.complexity && !/^[1-4]$/.test(e.complexity)) errs.push('complexity must be 1–4');
-    if (e.age && (isNaN(Number(e.age)) || Number(e.age) < 0 || Number(e.age) > 120)) errs.push('age must be 0–120');
+    if (e.age) { var a = parseAge(e.age); if (!a) errs.push('age "' + e.age + '" not understood (use e.g. 45, 8m, 3w, 12d or 1y 3m)'); else if (a.years > 120) errs.push('age must be 120 years or less'); }
     if (e.durationMin && (isNaN(Number(e.durationMin)) || Number(e.durationMin) < 0)) errs.push('durationMin must be a positive number');
     if (e.tbsa && (isNaN(Number(e.tbsa)) || Number(e.tbsa) < 0 || Number(e.tbsa) > 100)) errs.push('tbsa must be 0–100');
     if (e.complication && !T.COMPLICATIONS.some(function (c) { return c.code === e.complication; })) errs.push('complication "' + e.complication + '" not recognised');
@@ -734,7 +804,7 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
     return { ok: ok, errors: errors, meta: data.meta || {} };
   }
 
-  var api = { SCHEMA_VERSION: SCHEMA_VERSION, FIELDS: FIELDS, CORE: CORE, REQUIRED: REQUIRED, uuid: uuid, parseDate: parseDate, validDate: validDate,
+  var api = { SCHEMA_VERSION: SCHEMA_VERSION, FIELDS: FIELDS, CORE: CORE, parseAge: parseAge, ageYears: ageYears, roleCode: roleCode, parseDomains: parseDomains, localISO: localISO, REQUIRED: REQUIRED, uuid: uuid, parseDate: parseDate, validDate: validDate,
     normalise: normalise, validate: validate, parseCSV: parseCSV, toCSV: toCSV, fromCSV: fromCSV, toJSON: toJSON, fromJSON: fromJSON };
   root.SLB = root.SLB || {};
   root.SLB.io = api;
@@ -1003,15 +1073,15 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
       var d1 = doc('Doctor Involve_1', 'Role_1', 'Rank Doctor inv_1'), d2 = doc('Doctor Involve_2', 'Role_2', 'Rank Doctor Involve_2'), d3 = doc('Doctor Involve_3', 'Role_3', 'Rank Doctor Involve_3'), d0 = doc('Operating Doctor', 'Role Operating', 'Rank Operating');
       if (isOp) {
         var rr = s(col(r, 'Role Operating')), r1 = s(col(r, 'Role_1'));
-        if (/supervis/i.test(rr)) { role = 'ST'; notes.push('Registry role: Supervisor — scrubbed/unscrubbed not recorded; logged as ST.'); }
-        else if (/surgeon/i.test(r1)) { role = 'P'; notes.push('Registry lists a co-surgeon; logged as P — change to ST if you supervised.'); }
+        if (/supervis/i.test(rr)) { role = 'S'; notes.push('Registry role: Supervisor; logged as S.'); }
+        else if (/surgeon/i.test(r1)) { role = 'P'; notes.push('Registry lists a co-surgeon; logged as P — change to S if you supervised.'); }
         else if (/assist/i.test(rr)) role = 'A';
         else role = 'P';
         regRole = 'Operating doctor — ' + [rr, s(col(r, 'Rank Operating'))].filter(Boolean).join(', ');
         team = [d1, d2, d3];
       } else {
         var n = isI1 ? 1 : isI2 ? 2 : 3, rl = s(col(r, 'Role_' + n));
-        if (/supervis/i.test(rl)) { role = 'ST'; notes.push('Registry role: Supervisor — scrubbed/unscrubbed not recorded; logged as ST.'); }
+        if (/supervis/i.test(rl)) { role = 'S'; notes.push('Registry role: Supervisor; logged as S.'); }
         else if (/assist/i.test(rl)) role = 'A';
         else { role = 'P'; notes.push('Registry role "' + rl + '" with another listed operating surgeon; logged as P — review (co-surgeon vs supervisor).'); }
         regRole = 'Doctor involved ' + n + ' — ' + rl;
@@ -1037,11 +1107,11 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
       if (date) years[date.slice(0, 4)] = (years[date.slice(0, 4)] || 0) + 1;
       out.push({
         id: 'reg' + (date.slice(0, 4) || 'x') + '-' + sid, date: date, patientName: s(col(r, 'Name of Patient')).toUpperCase(), patientId: s(col(r, 'NRIC')),
-        age: age, sex: /^m/i.test(sex) ? 'M' : /^f/i.test(sex) ? 'F' : '', diagnosis: dx, procedure: c.procedure, domain: c.domain, registry: op,
+        age: age, sex: /^m/i.test(sex) ? 'M' : /^f/i.test(sex) ? 'F' : '', diagnosis: dx, procedure: c.procedure, domain: c.domain,
         complexity: String(c.complexity || ''), role: role, urgency: '', anaesthesia: an, remark: remark,
         complication: 'UNK', facility: /kulai/i.test(loc) ? 'Hospital Kulai' : '', setting: 'Main OT', mrn: s(col(r, 'HRN')), patientRef: 'SR-' + sid,
-        approach: c.approach, supervisorTrainee: team.filter(Boolean).join('; '), laterality: lat, durationMin: dur,
-        tags: 'registry-' + (date.slice(0, 4) || ''), notes: notes.join(' ')
+        supervisorTrainee: team.filter(Boolean).join('; '), laterality: lat, durationMin: dur,
+        tags: 'registry-' + (date.slice(0, 4) || ''), notes: notes.join(' ') + (op ? ' Registry wording: ' + op : '')
       });
     }
     return { entries: out, years: years };
@@ -1063,48 +1133,53 @@ if (typeof globalThis === "undefined") { this.globalThis = this; }
  * ====================================================================== */
 
 var SLB_REG = 'Register', SLB_SET = 'Settings', SLB_LISTS = 'Lists', SLB_IMPORT = 'Registry import';
-var SLB_HEADERS = ['Date', 'Name', 'NRIC / ID', 'Age', 'Sex', 'Diagnosis', 'Procedure', 'Domain', 'Registry', 'Complexity', 'Role',
-  'Urgency', 'Anaesthesia', 'Remark (outcome / complication)', 'Facility', 'HRN / MRN', 'Case ref', 'Approach', 'Team',
+// Register layout (2026-12): 21 columns. Column numbers used below: NRIC 3, HRN 4, Age 5, Case ref 16, Entry ID 21.
+var SLB_HEADERS = ['Date of operation', 'Name', 'NRIC / ID', 'HRN / MRN', 'Age (e.g. 45, 8m, 12d)', 'Sex', 'Diagnosis', 'Procedure',
+  'Domain', 'Complexity', 'Role', 'Urgency', 'Anaesthesia', 'Remark (outcome / complication)', 'Facility', 'Case ref', 'Team',
   'Duration (min)', 'Notes', 'Source', 'Entry ID'];
+var SLB_COL_ID = 21;
+var SLB_AGE_PATTERN = '^\\s*\\d+(\\.\\d+)?\\s*([yYmMwWdD][a-zA-Z]*)?(\\s*\\d+(\\.\\d+)?\\s*[yYmMwWdD][a-zA-Z]*)*\\s*$';
 var SLB_PERIODS = { 'Full year': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 'Jan–Jun': [0, 1, 2, 3, 4, 5], 'Jul–Dec': [6, 7, 8, 9, 10, 11] };
-var SLB_FORM = { date: 'Date of operation', name: 'Patient name', nric: 'NRIC / ID', age: 'Age (years)', sex: 'Sex',
-  dx: 'Diagnosis', proc: 'Procedure', domain: 'Domain', registry: 'Registry / operation note (optional)', cx: 'Complexity',
-  role: 'Your role', urg: 'Urgency', an: 'Anaesthesia', remark: 'Remark (outcome / complication)', fac: 'Facility', hrn: 'HRN / MRN (optional)' };
+var SLB_FORM = { date: 'Date of operation', name: 'Patient name (CAPITAL LETTERS)', nric: 'NRIC / ID', hrn: 'HRN / MRN',
+  age: 'Age', sex: 'Sex', dx: 'Diagnosis', proc: 'Procedure', domain: 'Domain (tick all that apply)', cx: 'Complexity',
+  role: 'Your role', urg: 'Urgency', an: 'Anaesthesia', remark: 'Remark (outcome / complication)', fac: 'Facility' };
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Surgical Log Book')
     .addItem('Generate report… (A4 PDF)', 'showReportDialog')
     .addItem('Import pasted hospital registry', 'importRegistryFromTab')
     .addSeparator()
-    .addItem('Set up phone entry form', 'setupForm')
+    .addItem('Set up / update phone entry form', 'setupForm')
     .addItem('Show phone form link', 'showFormLink')
     .addItem('Turn on automatic half-yearly reports', 'installSchedule')
+    .addSeparator()
+    .addItem('Sort Register by date of operation', 'slbSortRegister')
     .addToUi();
 }
 
 // ---------------------------------------------------------------- pure helpers
 function slbIsDate_(v) { return v != null && typeof v === 'object' && typeof v.getTime === 'function' && !isNaN(v.getTime()); }
-function slbDomainName_(code) { return SLB.taxonomy.domainName(code); }
+function slbDomainName_(code) { return SLB.taxonomy.domainNames(code); }
 function slbComplexityLabel_(code) { return SLB.taxonomy.complexityLabel(code) || ''; }
 
 function slbRowToEntry_(row, fmtDate) {
   var d = row[0];
   var date = slbIsDate_(d) ? fmtDate(d) : SLB.io.parseDate(String(d || ''));
   var raw = {
-    date: date, patientName: row[1], patientId: row[2], age: row[3], sex: row[4], diagnosis: row[5], procedure: row[6],
-    domain: row[7], registry: row[8], complexity: row[9], role: row[10], urgency: row[11], anaesthesia: row[12], remark: row[13],
-    facility: row[14], mrn: row[15], patientRef: row[16], approach: row[17], supervisorTrainee: row[18], durationMin: row[19],
-    notes: row[20], tags: row[21], id: row[22]
+    date: date, patientName: row[1], patientId: row[2], mrn: row[3], age: row[4], sex: row[5], diagnosis: row[6], procedure: row[7],
+    domain: row[8], complexity: row[9], role: row[10], urgency: row[11], anaesthesia: row[12], remark: row[13],
+    facility: row[14], patientRef: row[15], supervisorTrainee: row[16], durationMin: row[17],
+    notes: row[18], tags: row[19], id: row[20]
   };
   var e = SLB.io.normalise(raw);
-  if (!row[22]) e.id = ''; // keep "no id" visible to caller
+  if (!row[20]) e.id = ''; // keep "no id" visible to caller
   return e;
 }
 
 function slbEntryToRow_(e) {
-  return [e.date, e.patientName, e.patientId, e.age === '' ? '' : Number(e.age), e.sex, e.diagnosis, e.procedure,
-    slbDomainName_(e.domain), e.registry, slbComplexityLabel_(e.complexity), e.role, e.urgency, e.anaesthesia, e.remark,
-    e.facility, e.mrn, e.patientRef, e.approach, e.supervisorTrainee, e.durationMin === '' ? '' : Number(e.durationMin),
+  return [e.date, e.patientName, e.patientId, e.mrn, e.age, e.sex, e.diagnosis, e.procedure,
+    slbDomainName_(e.domain), slbComplexityLabel_(e.complexity), e.role, e.urgency, e.anaesthesia, e.remark,
+    e.facility, e.patientRef, e.supervisorTrainee, e.durationMin === '' ? '' : Number(e.durationMin),
     e.notes, e.tags, e.id];
 }
 
@@ -1119,9 +1194,9 @@ function slbReportData_(all, year, period, facility) {
   return R;
 }
 
-// Part A rows: header + data with month separator rows. deid = drop Name and NRIC.
+// Part A rows: header + data with month separator rows. deid = drop Name, NRIC and HRN.
 function slbPartA_(R, deid) {
-  var cols = SLB.io.CORE.filter(function (c) { return !(deid && (c[0] === 'patientName' || c[0] === 'patientId')); });
+  var cols = SLB.io.CORE.filter(function (c) { return !(deid && (c[0] === 'patientName' || c[0] === 'patientId' || c[0] === 'mrn')); });
   var header = ['#'].concat(cols.map(function (c) { return c[1]; }));
   var rows = [], monthRows = [], cur = '', n = 0;
   R.entries.forEach(function (e) {
@@ -1156,7 +1231,7 @@ function slbPartB_(R, meta) {
     ['Performed (P + PS)', o.performed, pc(o.performed)], ['Supervised trainee (ST + SU)', o.supervised, pc(o.supervised)],
     ['Assisted (A)', o.assisted, pc(o.assisted)], ['Observed (O)', o.observed, pc(o.observed)],
     ['Major / complex major', o.majorPlus, pc(o.majorPlus)], ['Emergency', o.emergency, pc(o.emergency)],
-    ['Domains covered', o.domains + ' / ' + SLB.taxonomy.DOMAINS.length, ''], ['Median age (years)', R.ageMedian == null ? '—' : R.ageMedian, ''],
+    ['Domains covered', o.domains + ' / ' + SLB.taxonomy.DOMAINS.length, ''], ['Median age', R.ageMedianText, ''],
     ['Median duration (min)', o.medianDuration == null ? '—' : o.medianDuration, '']] });
   B.push({ title: 'B2. Analysis', text: R.narrative.length ? R.narrative : ['No cases in this period.'] });
   B.push({ title: 'B3. Monthly activity', header: ['Month', 'Performed', 'Supervised', 'Assisted', 'Observed', 'Total'], chart: true,
@@ -1164,7 +1239,9 @@ function slbPartB_(R, meta) {
       .concat([['Total', o.performed, o.supervised, o.assisted, o.observed, n]]) });
   B.push({ title: 'B4. Case mix by domain and role', header: ['Domain', 'Performed', 'Supervised', 'Assisted', 'Observed', 'Total', '% of period'],
     rows: R.domains.rows.map(function (r) { return [r.key].concat(r.cells, [r.total, pc(r.total)]); })
-      .concat([['Total'].concat(R.domains.colTotals, [n, n ? '100%' : '—'])]) });
+      .concat([['Total (case–domain entries)'].concat(R.domains.colTotals, [R.domains.grand, ''])]),
+    note: 'A case listed under several domains is counted once in each of them, so domain totals can exceed the ' + n + ' cases' +
+      (R.multiDomain ? ' (' + R.multiDomain + ' case' + (R.multiDomain === 1 ? '' : 's') + ' with more than one domain).' : '.') });
   B.push({ title: 'B5. Complexity', header: ['Complexity', 'n', '%'], rows: R.complexity.map(function (x) { return [x.key, x.count, pc(x.count)]; }) });
   B.push({ title: 'B6. Urgency', header: ['Urgency', 'n', '%'], rows: R.urgency.map(function (x) { return [x.key, x.count, pc(x.count)]; }) });
   B.push({ title: 'B7. Anaesthesia', header: ['Anaesthesia', 'n', '%'], rows: R.anaesthesia.map(function (x) { return [x.key, x.count, pc(x.count)]; }) });
@@ -1211,7 +1288,7 @@ function slbReadRegister_() {
 function slbExistingIds_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(SLB_REG), last = sh.getLastRow(), ids = {};
   if (last < 2) return ids;
-  sh.getRange(2, 23, last - 1, 1).getValues().forEach(function (r) { if (r[0]) ids[String(r[0])] = true; });
+  sh.getRange(2, SLB_COL_ID, last - 1, 1).getValues().forEach(function (r) { if (r[0]) ids[String(r[0])] = true; });
   return ids;
 }
 
@@ -1222,47 +1299,57 @@ function slbAppendEntries_(entries) {
     return r.map(function (v, i) { return (typeof v === 'string' && /^[=+\-@]/.test(v)) ? "'" + v : v; });
   });
   var start = sh.getLastRow() + 1;
-  sh.getRange(start, 3, rows.length, 1).setNumberFormat('@');
-  sh.getRange(start, 16, rows.length, 2).setNumberFormat('@');
+  sh.getRange(start, 3, rows.length, 3).setNumberFormat('@');   // NRIC, HRN, Age kept as typed
+  sh.getRange(start, 16, rows.length, 1).setNumberFormat('@');  // Case ref
+  sh.getRange(start, SLB_COL_ID, rows.length, 1).setNumberFormat('@');
   sh.getRange(start, 1, rows.length, SLB_HEADERS.length).setValues(rows);
-  var last = sh.getLastRow();
+  slbSortRegister();
+}
+
+// Keeps the Register in order of date of operation (oldest first)
+function slbSortRegister() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(SLB_REG), last = sh.getLastRow();
   if (last > 2) sh.getRange(2, 1, last - 1, SLB_HEADERS.length).sort({ column: 1, ascending: true });
 }
 
 // ---------------------------------------------------------------- phone form
 function setupForm() {
   var ui = SpreadsheetApp.getUi(), props = PropertiesService.getDocumentProperties(), ss = SpreadsheetApp.getActive();
-  var existing = props.getProperty('SLB_FORM_ID');
-  if (existing) { try { var f0 = FormApp.openById(existing); ui.alert('The phone form already exists:\n\n' + f0.getPublishedUrl()); return; } catch (err) { /* recreate */ } }
-  var T = SLB.taxonomy, s = slbSettings_();
-  var form = FormApp.create('Surgical Log — new case');
+  var T = SLB.taxonomy, s = slbSettings_(), form = null, isNew = false, existing = props.getProperty('SLB_FORM_ID');
+  if (existing) { try { form = FormApp.openById(existing); } catch (err) { form = null; } }
+  if (form) { form.getItems().forEach(function (it) { form.deleteItem(it); }); }   // rebuild in place: same link, same trigger
+  else { form = FormApp.create('Surgical Log — new case'); isNew = true; }
   form.setDescription('CONFIDENTIAL — patient identifiers. For the surgeon\'s personal log book only; entries go straight into the Master Register.')
     .setCollectEmail(false).setShowLinkToRespondAgain(true).setConfirmationMessage('Saved to your Surgical Log Book. ✔');
   try { form.setRequireLogin(true); } catch (err) { /* not available on all accounts */ }
   form.addDateItem().setTitle(SLB_FORM.date).setRequired(true);
-  form.addTextItem().setTitle(SLB_FORM.name);
+  form.addTextItem().setTitle(SLB_FORM.name).setHelpText('CAPITAL LETTERS only. Symbols such as @ / . , \' ( ) - are allowed, e.g. ALI BIN ABU @ AH MENG, B/O SITI')
+    .setValidation(FormApp.createTextValidation().setHelpText('Please type the name in CAPITAL LETTERS').requireTextMatchesPattern('^[^a-z]*$').build());
   form.addTextItem().setTitle(SLB_FORM.nric);
-  form.addTextItem().setTitle(SLB_FORM.age).setValidation(FormApp.createTextValidation().requireNumberBetween(0, 120).build());
+  form.addTextItem().setTitle(SLB_FORM.hrn);
+  form.addTextItem().setTitle(SLB_FORM.age).setHelpText('Years as a number (45), or with units: 8m = 8 months, 3w = 3 weeks, 12d = 12 days, 1y 3m')
+    .setValidation(FormApp.createTextValidation().setHelpText('Use e.g. 45, 8m, 3w, 12d or 1y 3m').requireTextMatchesPattern(SLB_AGE_PATTERN).build());
   form.addMultipleChoiceItem().setTitle(SLB_FORM.sex).setChoiceValues(['Male', 'Female']);
   form.addParagraphTextItem().setTitle(SLB_FORM.dx);
   form.addTextItem().setTitle(SLB_FORM.proc).setRequired(true).setHelpText('e.g. Free ALT flap, Cleft palate repair, Surgical debridement');
-  form.addListItem().setTitle(SLB_FORM.domain).setRequired(true).setChoiceValues(T.DOMAINS.map(function (d) { return d.name; }));
-  form.addParagraphTextItem().setTitle(SLB_FORM.registry);
+  form.addCheckboxItem().setTitle(SLB_FORM.domain).setRequired(true).setChoiceValues(T.DOMAINS.map(function (d) { return d.name; }));
   form.addListItem().setTitle(SLB_FORM.cx).setChoiceValues(T.COMPLEXITY.map(function (c) { return c.label; }));
   form.addListItem().setTitle(SLB_FORM.role).setRequired(true).setChoiceValues(T.ROLES.map(function (r) { return r.code + ' — ' + r.label; }));
   form.addListItem().setTitle(SLB_FORM.urg).setChoiceValues(T.URGENCY);
   form.addListItem().setTitle(SLB_FORM.an).setChoiceValues(T.ANAESTHESIA);
   form.addParagraphTextItem().setTitle(SLB_FORM.remark);
-  var facs = ss.getSheetByName(SLB_LISTS).getRange('H2:H30').getValues().map(function (r) { return String(r[0]).trim(); }).filter(String);
-  if (facs.length) form.addMultipleChoiceItem().setTitle(SLB_FORM.fac).setChoiceValues(facs).showOtherOption(true);
+  var facs = ss.getSheetByName(SLB_LISTS).getRange('H2:H51').getValues().map(function (r) { return String(r[0]).trim(); }).filter(String);
+  if (facs.length) form.addListItem().setTitle(SLB_FORM.fac).setChoiceValues(facs).setHelpText('To add a hospital: type it in the Lists tab (column H), then run "Set up / update phone entry form" again');
   else form.addTextItem().setTitle(SLB_FORM.fac);
-  form.addTextItem().setTitle(SLB_FORM.hrn);
-  form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
-  if (s.folderId) { try { DriveApp.getFileById(form.getId()).moveTo(DriveApp.getFolderById(s.folderId).getParents().next()); } catch (err) { /* leave in My Drive */ } }
-  ScriptApp.newTrigger('slbOnFormSubmit').forForm(form).onFormSubmit().create();
-  props.setProperty('SLB_FORM_ID', form.getId());
-  ui.alert('Phone form created.\n\nOpen this link on your phone and add it to your home screen:\n\n' + form.getPublishedUrl() +
-    '\n\nEach submission is added to the Register automatically (sorted by date). Keep the link private.');
+  if (isNew) {
+    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+    if (s.folderId) { try { DriveApp.getFileById(form.getId()).moveTo(DriveApp.getFolderById(s.folderId).getParents().next()); } catch (err) { /* leave in My Drive */ } }
+    props.setProperty('SLB_FORM_ID', form.getId());
+  }
+  var hasTrigger = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'slbOnFormSubmit'; });
+  if (!hasTrigger) ScriptApp.newTrigger('slbOnFormSubmit').forForm(form).onFormSubmit().create();
+  ui.alert((isNew ? 'Phone form created.' : 'Phone form updated with the new fields — the link stays the same.') +
+    '\n\n' + form.getPublishedUrl() + '\n\nEach submission is added to the Register automatically, in date order. Keep the link private.');
 }
 
 function showFormLink() {
@@ -1276,11 +1363,11 @@ function slbOnFormSubmit(e) {
   e.response.getItemResponses().forEach(function (ir) { a[ir.getItem().getTitle()] = ir.getResponse(); });
   var s = slbSettings_();
   var raw = {
-    date: a[SLB_FORM.date], patientName: String(a[SLB_FORM.name] || '').toUpperCase(), patientId: a[SLB_FORM.nric], age: a[SLB_FORM.age],
+    date: a[SLB_FORM.date], patientName: String(a[SLB_FORM.name] || '').toUpperCase(), patientId: a[SLB_FORM.nric], mrn: a[SLB_FORM.hrn], age: a[SLB_FORM.age],
     sex: a[SLB_FORM.sex] === 'Male' ? 'M' : a[SLB_FORM.sex] === 'Female' ? 'F' : '', diagnosis: a[SLB_FORM.dx], procedure: a[SLB_FORM.proc],
-    domain: a[SLB_FORM.domain], registry: a[SLB_FORM.registry], complexity: a[SLB_FORM.cx],
+    domain: [].concat(a[SLB_FORM.domain] || []).join(', '), complexity: a[SLB_FORM.cx],
     role: String(a[SLB_FORM.role] || '').split(' — ')[0], urgency: a[SLB_FORM.urg], anaesthesia: a[SLB_FORM.an], remark: a[SLB_FORM.remark],
-    facility: a[SLB_FORM.fac] || s.defaultFacility, mrn: a[SLB_FORM.hrn], tags: 'Phone form',
+    facility: a[SLB_FORM.fac] || s.defaultFacility, tags: 'Phone form',
     id: 'form-' + e.response.getId()
   };
   var entry = SLB.io.normalise(raw);
@@ -1362,8 +1449,8 @@ function generateReport(opts) {
   shA.getRange(1, 1, 1, W).setFontWeight('bold').setBackground('#0f6b74').setFontColor('#ffffff');
   A.monthRows.forEach(function (i) { shA.getRange(i + 2, 1, 1, W).merge().setFontWeight('bold').setBackground('#e3eff0'); });
   shA.setFrozenRows(1);
-  var widths = { '#': 26, 'Date': 66, 'Name': 120, 'NRIC / ID': 92, 'Age': 32, 'Sex': 28, 'Diagnosis': 140, 'Procedure': 120, 'Domain': 92,
-    'Registry': 160, 'Complexity': 68, 'Role': 32, 'Urgency': 62, 'Anaesthesia': 68, 'Remark (outcome / complication)': 110 };
+  var widths = { '#': 26, 'Date of operation': 66, 'Name': 130, 'NRIC / ID': 92, 'HRN / MRN': 66, 'Age': 40, 'Sex': 28, 'Diagnosis': 160,
+    'Procedure': 150, 'Domain': 110, 'Complexity': 68, 'Role': 30, 'Urgency': 62, 'Anaesthesia': 68, 'Remark (outcome / complication)': 120 };
   A.header.forEach(function (h, i) { shA.setColumnWidth(i + 1, widths[h] || 80); });
 
   // Part B

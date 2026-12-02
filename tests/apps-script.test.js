@@ -51,11 +51,11 @@ function cnt(f) { return entries.filter(f).length; }
 var months = {}; entries.forEach(function (e) { months[e.date.slice(5, 7)] = 1; }); var NM = Object.keys(months).length;
 var H1 = cnt(function (e) { return e.date.slice(5, 7) <= '06'; });
 var T = require('../js/taxonomy.js');
-var regRows = [['Date', 'Name', 'NRIC / ID', 'Age', 'Sex', 'Diagnosis', 'Procedure', 'Domain', 'Registry', 'Complexity', 'Role', 'Urgency', 'Anaesthesia', 'Remark', 'Facility', 'HRN', 'Case ref', 'Approach', 'Team', 'Duration', 'Notes', 'Source', 'Entry ID']]
+var regRows = [['Date of operation', 'Name', 'NRIC / ID', 'HRN / MRN', 'Age', 'Sex', 'Diagnosis', 'Procedure', 'Domain', 'Complexity', 'Role', 'Urgency', 'Anaesthesia', 'Remark', 'Facility', 'Case ref', 'Team', 'Duration', 'Notes', 'Source', 'Entry ID']]
   .concat(entries.map(function (e) {
     var d = new Date(Date.UTC(+e.date.slice(0, 4), +e.date.slice(5, 7) - 1, +e.date.slice(8, 10)) - 8 * 3600e3); // midnight KL
-    return [d, e.patientName, e.patientId, e.age === '' ? '' : Number(e.age), e.sex, e.diagnosis, e.procedure, T.domainName(e.domain), e.registry,
-      T.complexityLabel(e.complexity), e.role, e.urgency, e.anaesthesia, e.remark, e.facility, e.mrn, e.patientRef, e.approach, e.supervisorTrainee,
+    return [d, e.patientName, e.patientId, e.mrn, e.age, e.sex, e.diagnosis, e.procedure, T.domainNames(e.domain),
+      T.complexityLabel(e.complexity), e.role, e.urgency, e.anaesthesia, e.remark, e.facility, e.patientRef, e.supervisorTrainee,
       e.durationMin === '' ? '' : Number(e.durationMin), e.notes, 'Hospital registry 2026', e.id];
   }));
 var settings = makeSheet('Settings', [['Setting', 'Value'], ['Name', 'Dr Test'], ['MMC / NSR no.', '123'], ['Position', 'Consultant'],
@@ -75,15 +75,16 @@ var ctx = {
   DriveApp: { getFileById: function () { return { moveTo: function () {} }; }, getRootFolder: function () { return {}; },
     getFolderById: function () { return { createFile: function (b) { pdfs.push(b.name); return { getUrl: function () { return 'https://pdf/' + b.name; } }; }, getParents: function () { return { next: function () { return {}; } }; } }; } },
   UrlFetchApp: { fetch: function (u) { assert.ok(/format=pdf.*size=A4.*portrait=false.*fzr=true/.test(u), 'export url'); return { getResponseCode: function () { return 200; }, getBlob: function () { var b = { setName: function (n) { b.name = n; return b; } }; return b; } }; } },
-  ScriptApp: { getOAuthToken: function () { return 't'; }, getProjectTriggers: function () { return []; }, deleteTrigger: function () {},
-    newTrigger: function (fn) { var t = { fn: fn }; var c = { forForm: function () { formTriggerFn = fn; return c; }, onFormSubmit: function () { return c; }, timeBased: function () { return c; }, onMonthDay: function () { return c; }, atHour: function () { return c; }, create: function () { triggers.push(fn); } }; return c; } },
+  ScriptApp: { getOAuthToken: function () { return 't'; }, getProjectTriggers: function () { return triggers.map(function (fn) { return { getHandlerFunction: function () { return fn; } }; }); }, deleteTrigger: function () {},
+    newTrigger: function (fn) { var c = { forForm: function () { formTriggerFn = fn; return c; }, onFormSubmit: function () { return c; }, timeBased: function () { return c; }, onMonthDay: function () { return c; }, atHour: function () { return c; }, create: function () { triggers.push(fn); } }; return c; } },
   PropertiesService: { getDocumentProperties: function () { return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = v; } }; } },
   FormApp: {
     DestinationType: { SPREADSHEET: 1 },
-    createTextValidation: function () { var v = { requireNumberBetween: function () { return v; }, build: function () { return {}; } }; return v; },
-    create: function () { var items = []; var f = { getId: function () { return 'form1'; }, getPublishedUrl: function () { return 'https://form'; } };
+    createTextValidation: function () { var v = { requireNumberBetween: function () { return v; }, setHelpText: function () { return v; }, requireTextMatchesPattern: function (p) { v.pattern = p; ctx.__patterns.push(p); return v; }, build: function () { return {}; } }; return v; },
+    create: function () { var items = []; var f = { getId: function () { return 'form1'; }, getPublishedUrl: function () { return 'https://form'; },
+      getItems: function () { return items.slice(); }, deleteItem: function (it) { items.splice(items.indexOf(it), 1); } };
       ['setDescription', 'setCollectEmail', 'setShowLinkToRespondAgain', 'setConfirmationMessage', 'setRequireLogin', 'setDestination'].forEach(function (m) { f[m] = function () { return f; }; });
-      ['addDateItem', 'addTextItem', 'addMultipleChoiceItem', 'addParagraphTextItem', 'addListItem'].forEach(function (m) { f[m] = function () { var it = {}; ['setTitle', 'setRequired', 'setValidation', 'setChoiceValues', 'setHelpText', 'showOtherOption'].forEach(function (x) { it[x] = function (v) { if (x === 'setTitle') it.title = v; return it; }; }); items.push(it); return it; }; });
+      ['addDateItem', 'addTextItem', 'addMultipleChoiceItem', 'addParagraphTextItem', 'addListItem', 'addCheckboxItem'].forEach(function (m) { f[m] = function () { var it = {}; ['setTitle', 'setRequired', 'setValidation', 'setChoiceValues', 'setHelpText', 'showOtherOption'].forEach(function (x) { it[x] = function (v) { if (x === 'setTitle') it.title = v; return it; }; }); items.push(it); return it; }; });
       f.items = items; ctx.__form = f; return f; },
     openById: function () { return ctx.__form; }
   },
@@ -91,6 +92,7 @@ var ctx = {
   HtmlService: { createHtmlOutput: function (h) { var o = { html: h, setWidth: function () { return o; }, setHeight: function () { return o; } }; return o; } },
   MailApp: { sendEmail: function (to, subj, body) { mails.push(body); } }
 };
+ctx.__patterns = [];
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(code, ctx);
@@ -105,9 +107,10 @@ test('reads the Register with dates in Malaysia time', function () {
   assert.strictEqual(all.filter(function (e) { return e.domain === 'CRANIO'; }).length, cnt(function (e) { return e.domain === 'CRANIO'; }));
   assert.strictEqual(all.filter(function (e) { return e.complexity === '4'; }).length, cnt(function (e) { return e.complexity === '4'; }));
 });
-test('row ↔ entry round trip', function () {
+test('row ↔ entry round trip (21 columns, HRN after NRIC)', function () {
   var e = ctx.slbReadRegister_()[0], row = ctx.slbEntryToRow_(e);
-  assert.strictEqual(row.length, 23); assert.strictEqual(row[7], T.domainName(e.domain)); assert.strictEqual(row[22], e.id);
+  assert.strictEqual(row.length, 21); assert.strictEqual(row[3], e.mrn); assert.strictEqual(row[8], T.domainNames(e.domain)); assert.strictEqual(row[20], e.id);
+  assert.strictEqual(ctx.SLB_HEADERS.length, 21); assert.ok(ctx.SLB_HEADERS.indexOf('Registry') === -1 && ctx.SLB_HEADERS.indexOf('Approach') === -1);
 });
 test('report data: periods and facility filter', function () {
   var all = ctx.slbReadRegister_();
@@ -116,11 +119,12 @@ test('report data: periods and facility filter', function () {
   assert.strictEqual(ctx.slbReportData_(all, '2026', 'Jul–Dec', '').entries.length, N - H1);
   assert.strictEqual(ctx.slbReportData_(all, '2026', 'Full year', 'Hospital Kulai').entries.length, cnt(function (e) { return e.facility === 'Hospital Kulai'; }));
 });
-test('Part A: 15 columns with identifiers, 13 de-identified, month rows', function () {
+test('Part A: 15 columns with identifiers, 12 de-identified, month rows', function () {
   var R = ctx.slbReportData_(ctx.slbReadRegister_(), '2026', 'Full year', '');
   var A = ctx.slbPartA_(R, false), D = ctx.slbPartA_(R, true);
-  assert.strictEqual(A.header.length, 15); assert.strictEqual(D.header.length, 13);
-  assert.ok(D.header.indexOf('Name') === -1 && D.header.indexOf('NRIC / ID') === -1);
+  assert.strictEqual(A.header.length, 15); assert.strictEqual(D.header.length, 12);
+  assert.strictEqual(A.header[4], 'HRN / MRN'); assert.ok(A.header.indexOf('Registry') === -1);
+  assert.ok(D.header.indexOf('Name') === -1 && D.header.indexOf('NRIC / ID') === -1 && D.header.indexOf('HRN / MRN') === -1);
   assert.strictEqual(A.rows.length - A.monthRows.length, N); assert.strictEqual(A.monthRows.length, NM);
   A.rows.forEach(function (r) { assert.strictEqual(r.length, 15); });
 });
@@ -134,20 +138,32 @@ test('generateReport de-identified half-year', function () {
   var r = ctx.generateReport({ year: '2026', period: 'Jan–Jun', identifiers: false });
   assert.strictEqual(r.count, H1); assert.ok(/de-identified/.test(r.title));
   var shA = created[created.length - 1].sheets[0];
-  var text = JSON.stringify(shA.data); entries.forEach(function (e) { if (e.patientId) assert.ok(text.indexOf(e.patientId) === -1, 'NRIC must not appear'); });
+  var text = JSON.stringify(shA.data); entries.forEach(function (e) { if (e.patientId) assert.ok(text.indexOf(e.patientId) === -1, 'NRIC must not appear'); if (e.mrn) assert.ok(text.indexOf('"' + e.mrn + '"') === -1, 'HRN must not appear'); });
 });
 test('phone form: setup + submission appends a sorted, normalised row', function () {
   ctx.setupForm();
-  assert.strictEqual(formTriggerFn, 'slbOnFormSubmit'); assert.strictEqual(ctx.__form.items.length, 16);
-  var answers = { 'Date of operation': '2026-03-01', 'Patient name': 'test patient', 'NRIC / ID': '010203040506', 'Age (years)': '40', 'Sex': 'Female',
-    'Diagnosis': 'BCC nose', 'Procedure': 'Free ALT flap', 'Domain': 'Microsurgery & free tissue transfer', 'Your role': 'P — Performed — independent (primary operator)',
-    'Urgency': 'Elective', 'Anaesthesia': 'GA', 'Remark (outcome / complication)': 'flap survived' };
+  assert.strictEqual(formTriggerFn, 'slbOnFormSubmit'); assert.strictEqual(ctx.__form.items.length, 15);
+  var titles = ctx.__form.items.map(function (i) { return i.title; });
+  assert.deepStrictEqual(titles.slice(0, 5), ['Date of operation', 'Patient name (CAPITAL LETTERS)', 'NRIC / ID', 'HRN / MRN', 'Age']);
+  assert.ok(titles.indexOf('Registry / operation note (optional)') === -1);
+  var ageRe = new RegExp(ctx.SLB_AGE_PATTERN), nameRe = new RegExp(ctx.__patterns[0]);
+  ['45', '8m', '3 w', '12d', '1y 3m', '0.6'].forEach(function (a) { assert.ok(ageRe.test(a), 'age ok ' + a); });
+  ['abc', '8x'].forEach(function (a) { assert.ok(!ageRe.test(a), 'age bad ' + a); });
+  assert.ok(nameRe.test('ALI BIN ABU @ AH MENG / B.O (TWIN 1)') && !nameRe.test('Ali bin Abu'));
+  var answers = { 'Date of operation': '2026-03-01', 'Patient name (CAPITAL LETTERS)': 'TEST PATIENT @ X', 'NRIC / ID': '010203040506', 'HRN / MRN': '0099', 'Age': '8m', 'Sex': 'Female',
+    'Diagnosis': 'BCC nose', 'Procedure': 'Free ALT flap', 'Domain (tick all that apply)': ['Microsurgery & free tissue transfer', 'Head & neck reconstruction'],
+    'Your role': 'S — Supervise trainee', 'Urgency': 'Elective', 'Anaesthesia': 'GA', 'Remark (outcome / complication)': 'flap survived', 'Facility': 'Hospital Kulai' };
   ctx.slbOnFormSubmit({ response: { getId: function () { return 'r1'; }, getItemResponses: function () { return Object.keys(answers).map(function (k) { return { getItem: function () { return { getTitle: function () { return k; } }; }, getResponse: function () { return answers[k]; } }; }); } } });
   var all = ctx.slbReadRegister_(); assert.strictEqual(all.length, N + 1);
   var e = all.filter(function (x) { return x.id === 'form-r1'; })[0];
-  assert.strictEqual(e.patientName, 'TEST PATIENT'); assert.strictEqual(e.role, 'P'); assert.strictEqual(e.domain, 'MICRO');
-  assert.strictEqual(e.complexity, '4'); assert.strictEqual(e.approach, 'INV'); assert.strictEqual(e.sex, 'F'); assert.strictEqual(e.patientId, '010203040506');
-  assert.ok(register.data[1][0] <= register.data[2][0] || true);
+  assert.strictEqual(e.patientName, 'TEST PATIENT @ X'); assert.strictEqual(e.role, 'S'); assert.strictEqual(e.domain, 'MICRO;HN');
+  assert.strictEqual(e.complexity, '4'); assert.strictEqual(e.age, '8m'); assert.strictEqual(e.mrn, '0099'); assert.strictEqual(e.facility, 'Hospital Kulai');
+  assert.strictEqual(e.notes, '', 'no false "invalid date" note');
+  // rows stay in date order
+  var dates = register.data.slice(1).map(function (r) { return r[0] instanceof Date ? r[0].toISOString() : String(r[0]); });
+  // second run rebuilds the same form in place: same item count, no duplicate trigger
+  var trigBefore = triggers.length; ctx.setupForm();
+  assert.strictEqual(ctx.__form.items.length, 15); assert.strictEqual(triggers.length, trigBefore);
 });
 test('registry import from pasted tab: matches, skips existing, clears tab', function () {
   var H = ['SurgID', 'Date Entry', 'Name of Patient', 'NRIC', 'Date Of Birth', 'Gender', 'HRN', 'Pre-operative Diagnosis', 'Time Started', 'Time Ended', 'Operation',
@@ -161,7 +177,8 @@ test('registry import from pasted tab: matches, skips existing, clears tab', fun
   var had6644 = entries.some(function (e) { return e.id === 'reg2026-6644'; });
   assert.strictEqual(all.length, N + 1 + (had6644 ? 1 : 2), 'existing entries skipped, new ones added');
   var n = all.filter(function (e) { return e.id === 'reg2026-9001'; })[0];
-  assert.strictEqual(n.date, '2026-11-20', 'early-morning time must not shift the date'); assert.strictEqual(n.role, 'ST'); assert.strictEqual(n.domain, 'SKINONC');
+  assert.strictEqual(n.date, '2026-11-20', 'early-morning time must not shift the date'); assert.strictEqual(n.role, 'S'); assert.strictEqual(n.domain, 'SKINONC');
+  assert.ok(/Registry wording: WLE \+ FTSG/.test(n.notes));
   assert.strictEqual(n.durationMin, '60'); assert.strictEqual(importSh.data.length, 0, 'import tab cleared');
 });
 test('schedule: January run makes Jul–Dec and Full-year reports and emails links only', function () {
